@@ -3,12 +3,13 @@ import { AMMO, ITEMS, RARITY, WEAPONS } from '../config.js';
 import { dist2 } from '../core/math.js';
 import { keyName, settings } from '../core/settings.js';
 import { gunStats, isGun, itemInfo, itemRarity } from '../sim/inventory.js';
-import { el } from './dom.js';
+import { closeButton, el } from './dom.js';
 
 const EMPTY = { vest: 'Weste', helmet: 'Helm', backpack: 'Rucksack', w0: 'Primär', w1: 'Sekundär' };
 
 export class InventoryPanel {
-  constructor(root, icons, act) {
+  constructor(root, icons, act, onClose) {
+    this.onClose = onClose;
     this.root = root;
     this.icons = icons;
     this.act = act;
@@ -22,7 +23,7 @@ export class InventoryPanel {
     root.addEventListener('contextmenu', (e) => {
       e.preventDefault();
       const c = e.target.closest('[data-ref]');
-      if (c?.dataset.kind) this._drop(c.dataset.ref);
+      if (c?.dataset.kind && !document.body.classList.contains('touch')) this._drop(c.dataset.ref);
     });
     root.addEventListener('pointerover', (e) => this._info(e.target.closest('[data-kind]')));
     root.addEventListener('focusin', (e) => this._info(e.target.closest('[data-kind]')));
@@ -89,7 +90,9 @@ export class InventoryPanel {
         el('div', { class: 'worn' }, ['helmet', 'vest', 'backpack'].map((r) => this._cell(r, inv[r])))),
       el('section', { class: 'bag' }, el('h2', {}, 'Rucksack ', el('small', { text: `${inv.slots.length} von ${inv.capacity} Fächern` })),
         el('div', { class: 'grid' }, bag), el('div', { class: 'info', 'aria-live': 'polite' })),
-      el('footer', { text: `Ziehen: verschieben oder tauschen · Klick: aufnehmen, benutzen, ausrüsten · Rechtsklick: ablegen · [${keyName(k.inventory)}] schließen` })));
+      el('footer', {}, el('span', { class: 'for-mouse', text: `Ziehen: verschieben oder tauschen · Klick: aufnehmen, benutzen, ausrüsten · Rechtsklick: ablegen · [${keyName(k.inventory)}] schließen` }),
+        el('span', { class: 'for-touch', text: 'Tippen: aufnehmen, benutzen, ausrüsten · Ziehen: verschieben, nach „In der Nähe“ ablegen' }),
+        closeButton('inventory-close', () => this.onClose()))));
     if (focus) this.root.querySelector(`[data-ref="${focus}"]`)?.focus();
   }
 

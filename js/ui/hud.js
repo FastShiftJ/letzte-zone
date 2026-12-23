@@ -75,6 +75,12 @@ export class Hud {
     this.tags = [];
     this.wheel = { open: false, x: 0, y: 0, pick: 0 };
     this.wheelItems = EMOTES.map((e, i) => { const n = el('span', { text: e.name, class: `w${i}` }); this.n.wheel.append(n); return n; });
+    // Bei Touchbedienung sind Plätze, Minimap, Hinweis und Emotes zugleich Schaltflächen
+    const tap = (node, fn) => node.addEventListener('pointerdown', (e) => { if (e.pointerType !== 'mouse') { e.preventDefault(); fn(); } });
+    this.slots.forEach((s, i) => tap(s.root, () => this.onTap(`slot${i + 1}`)));
+    tap(this.n.minimap, () => this.onTap('map'));
+    tap(this.n.prompt, () => { if (this.promptAction) this.onTap(this.promptAction); });
+    this.wheelItems.forEach((n, i) => tap(n, () => this.onEmote(i)));
     this.hitT = 9;
     this.banT = 0;
     this.noteT = 0;
@@ -276,7 +282,7 @@ export class Hud {
     if (this.banT > 0 && (this.banT -= dt) <= 0) toggleBanner(n.banner);
     if (this.noteT > 0 && (this.noteT -= dt) <= 0) toggle(n.notice, 'on', false);
     n.spectate.hidden = !s.spectating;
-    if (s.spectating) setText(n.spectate, `Du siehst ${a.name} zu · Klick wechselt die Person · Esc öffnet das Menü`);
+    if (s.spectating) setText(n.spectate, document.body.classList.contains('touch') ? `Du siehst ${a.name} zu · Tippen wechselt` : `Du siehst ${a.name} zu · Klick wechselt die Person · Esc öffnet das Menü`);
     n.fps.hidden = !settings.get('showFps');
     if (!n.fps.hidden) setText(n.fps, s.fps);
   }
@@ -412,6 +418,7 @@ export class Hud {
     const id = `${key}|${text}|${rarity}`;
     if (this.promptId === id) return;
     this.promptId = id;
+    this.promptAction = key && Object.keys(k).find((x) => k[x] === key);
     n.prompt.hidden = !text;
     n.prompt.className = `prompt${key ? '' : ' count'}`;
     n.prompt.replaceChildren(...(text ? [key && el('kbd', { text: keyName(key) }), el('span', { text, style: rarity === undefined ? null : `color:${RARITY[rarity].color}` })].filter(Boolean) : []));

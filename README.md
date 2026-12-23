@@ -19,7 +19,7 @@ python3 -m http.server 8080
 
 Ein Doppelklick auf `index.html` genügt nicht, weil Browser ES-Module nur über einen Server laden.
 Beim Start werden Three.js 0.187.0 und zwei Schriften von cdn.jsdelivr.net geladen. Empfohlen: Chrome oder Edge mit
-eingeschalteter Hardwarebeschleunigung, dazu Tastatur und Maus.
+eingeschalteter Hardwarebeschleunigung, dazu Tastatur und Maus oder ein Handy oder Tablet mit Touchscreen.
 
 ## Ziel
 
@@ -48,6 +48,20 @@ Aus dem Bus abspringen, Ausrüstung finden, in der schrumpfenden Zone bleiben un
 
 Alle Tasten lassen sich in den Einstellungen ändern. Ducken schaltet um, statt gehalten zu werden, weil Strg+W in
 Browsern den Tab schließt; auch das ist umstellbar.
+
+### Touch
+
+Auf Handy und Tablet erscheint die Touchsteuerung von selbst. Quer gehalten ist mehr zu sehen.
+
+| Geste | Wirkung |
+| --- | --- |
+| Linker Daumen | Bewegen, fahren und lenken; weit nach vorn gezogen: sprinten |
+| Rechts wischen | Umsehen, auch vom Feuerknopf aus |
+| Knöpfe rechts | Feuern, zielen (schaltet um), springen, ducken, hinlegen, nachladen, markieren |
+| Knöpfe oben links | Pause, Inventar, Kamera, Emotes |
+| Antippen | Plätze unten: Waffe wählen; Minimap: Karte; Hinweis in der Mitte: abspringen, aufheben, einsteigen |
+
+Empfindlichkeit, Größe der Tasten und Zielhilfe stehen in den Einstellungen. Touchgeräte beginnen auf der Grafikstufe „Niedrig“.
 
 ## Projektstruktur
 
@@ -123,7 +137,7 @@ Spielt je eine Partie Solo, Duo und Squad nur mit Bots und prüft Ablauf und Zus
   und übernehmen das Steuer, wenn du den Platz wechselst.
 - Türöffnungen haben keine beweglichen Türen. Kein Niederschlagen und Wiederbeleben, keine Versorgungsabwürfe.
 - Wasser spiegelt Himmel und Umgebungslicht, nicht Gebäude und Bäume.
-- Nur Tastatur und Maus, kein Touch und kein Gamepad.
+- Kein Gamepad. Die Touchsteuerung ist in Chromium mit simulierten Berührungen geprüft, nicht auf echten Geräten.
 
 ## Nächste Schritte
 

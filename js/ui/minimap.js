@@ -1,6 +1,6 @@
 // Übersichtskarte (rund, eingenordet) und große Karte mit Markierung per Klick.
 import { clamp, lerp, lerpAngle } from '../core/math.js';
-import { el } from './dom.js';
+import { closeButton, el } from './dom.js';
 import { MAP_SIZE, toMap } from './worldMap.js';
 
 const ZONE = '#7ad7ff', SAFE = '#ffffff', PING = { move: '#4fc3ff', enemy: '#ff5a3c', loot: '#ffd257' };
@@ -121,14 +121,14 @@ export class Minimap {
 }
 
 export class BigMap {
-  constructor(root, image, world, onPing) {
+  constructor(root, image, world, onPing, onClose) {
     this.root = root;
     this.image = image;
     this.canvas = el('canvas', { width: 1024, height: 1024, 'aria-label': 'Karte der Insel' });
     this.g = this.canvas.getContext('2d');
     this.world = world;
     this.open = false;
-    root.append(el('div', { class: 'map-sheet' }, this.canvas, el('p', { text: 'Klick setzt eine Markierung für dein Team. Der weiße Kreis zeigt die nächste Zone.' })));
+    root.append(el('div', { class: 'map-sheet' }, this.canvas, el('div', { class: 'map-foot' }, el('p', { text: 'Ein Klick oder Tippen setzt eine Markierung für dein Team. Der weiße Kreis zeigt die nächste Zone.' }), closeButton('map-close', () => onClose()))));
     this.canvas.addEventListener('click', (e) => {
       const r = this.canvas.getBoundingClientRect();
       onPing(((e.clientX - r.left) / r.width) * 1024 - 512, ((e.clientY - r.top) / r.height) * 1024 - 512);

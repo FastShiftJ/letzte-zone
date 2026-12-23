@@ -68,7 +68,9 @@ export class CameraRig {
     let { yaw, pitch } = o;
     const x = lerp(a.px, a.x, alpha), z = lerp(a.pz, a.z, alpha);
     let y = lerp(a.py, a.y, alpha);
-    const base = verticalFov(settings.get('fov'));
+    // Im Hochformat wäre das Bild sonst nur ein schmaler Schlitz
+    const upright = (2 * Math.atan(Math.tan(29 * DEG) * (innerHeight / innerWidth))) / DEG;
+    const base = Math.max(verticalFov(settings.get('fov')), Math.min(80, upright));
     cam.subject = a;
     cam.team = a.team;
     cam.roll = 0;
@@ -172,12 +174,12 @@ export class CameraRig {
     cam.x = hero.x + Math.sin(a) * d;
     cam.z = hero.z + Math.cos(a) * d;
     cam.y = hero.y + 1.42 + Math.sin(t * 0.17) * 0.04;
-    // Figur rechts im Bild, damit links Platz für die Auswahl bleibt
-    const shift = innerWidth > 900 ? 0.27 : 0;
+    // Figur in die Mitte der Fläche rücken, die das 500 Pixel breite Menü frei lässt
+    cam.fov = innerWidth > 900 ? 44 : innerWidth > 640 ? 50 : 60;
+    const shift = innerWidth > 640 ? Math.atan(Math.tan((cam.fov * DEG) / 2) * (500 / innerHeight)) : 0;
     cam.yaw = a + shift;
     cam.pitch = -0.045;
     cam.roll = 0;
-    cam.fov = innerWidth > 900 ? 44 : 60;
     cam.firstPerson = false;
     cam.scoped = false;
     cam.subject = null;

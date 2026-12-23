@@ -23,6 +23,7 @@ const DEFAULTS = {
   name: 'Spieler', color: '#59643d', mode: 'solo', difficulty: 'normal', players: 40, daytime: 'zyklus',
   sensitivity: 1, adsSensitivity: 0.75, invertY: false, fov: 90, quality: 'high', autoResolution: true,
   volume: 0.7, ambience: 0.6, crouchToggle: true, showFps: false,
+  touchSensitivity: 1, touchSize: 1, aimAssist: true,
   keys: { ...DEFAULT_KEYS },
 };
 
@@ -30,6 +31,8 @@ class Settings extends Emitter {
   constructor() {
     super();
     this.values = structuredClone(DEFAULTS);
+    // Handys und Tablets beginnen auf der sparsamsten Stufe
+    if (globalThis.matchMedia?.('(hover: none) and (pointer: coarse)').matches) this.values.quality = 'low';
     try {
       const saved = JSON.parse(localStorage.getItem(KEY) || 'null');
       if (saved) Object.assign(this.values, saved, { keys: { ...DEFAULT_KEYS, ...saved.keys } });

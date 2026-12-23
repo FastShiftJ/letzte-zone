@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <title>Letzte Zone</title>
-<meta name="claude:search" content="Letzte Zone ist ein Battle-Royale-Shooter im Browser: Man springt aus einem Fluggerät über einer Insel ab, sammelt Waffen und Ausrüstung, fährt Fahrzeuge und kämpft in einer schrumpfenden Zone gegen KI-Gegner. Realistische 3D-Landschaft mit Städten, Wäldern und Fluss, dazu Lobby, Karte und Inventar. Auch: Ego-Shooter, Third-Person-Shooter, Überlebensspiel, Battle Royale Prototyp.">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="claude:search" content="Letzte Zone ist ein Battle-Royale-Shooter im Browser: Man springt aus einem Fluggerät über einer Insel ab, sammelt Waffen und Ausrüstung, fährt Fahrzeuge und kämpft in einer schrumpfenden Zone gegen KI-Gegner. Realistische 3D-Landschaft mit Städten, Wäldern und Fluss, dazu Lobby, Karte und Inventar. Spielbar mit Maus und Tastatur oder per Touch auf Handy und Tablet. Auch: Ego-Shooter, Third-Person-Shooter, Überlebensspiel, Battle Royale Prototyp.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#16202a">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/barlow@5.2.8/500.css">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/barlow@5.2.8/700.css">
@@ -29,9 +29,11 @@
   Steuerung: WASD bewegen · Maus umsehen · Linksklick feuern · Rechtsklick zielen · R nachladen · E aufheben
              Tab Inventar · Leertaste springen · Strg ducken · Umschalt sprinten · F Fahrzeug · 1–5 Plätze
              M Karte · Q markieren · B Emote · V Kamera · Esc Pause. Alles in den Einstellungen änderbar.
+  Touch:     links bewegen, rechts wischen und feuern; Plätze, Minimap und Hinweise lassen sich antippen.
 -->
 <canvas id="view" tabindex="-1" aria-label="Spielansicht"></canvas>
 <div id="hud" hidden></div>
+<div id="touch"></div>
 <div id="map" hidden></div>
 <div id="inventory" hidden></div>
 <main id="menu" hidden></main>

@@ -16,6 +16,7 @@ import { Hud } from './ui/hud.js';
 import { InventoryPanel } from './ui/inventoryPanel.js';
 import { Menu } from './ui/menu.js';
 import { BigMap } from './ui/minimap.js';
+import { TouchControls } from './ui/touch.js';
 import { bakeWorldMap } from './ui/worldMap.js';
 
 const HIT = makeHit();
@@ -49,8 +50,12 @@ export class App {
     this.audio = new AudioEngine();
     this.sound = new Soundscape(this.audio, this.world);
     this.hud = new Hud($('hud'), icons, map, this.world);
-    this.inventory = new InventoryPanel($('inventory'), icons, (a) => this.session?.act(a));
-    this.map = new BigMap($('map'), map, this.world, (x, z) => this.session?.act({ type: 'ping', x, z }));
+    this.touch = new TouchControls($('touch'), this.canvas, this.input, () => this.pause());
+    this.hud.onTap = (a) => this._press(a);
+    this.hud.onEmote = (i) => this._emote(i);
+    const close = () => { if (this.inventory.open || this.map.open) this._togglePanel(); };
+    this.inventory = new InventoryPanel($('inventory'), icons, (a) => this.session?.act(a), close);
+    this.map = new BigMap($('map'), map, this.world, (x, z) => this.session?.act({ type: 'ping', x, z }), close);
     this.menu = new Menu($('menu'), {
       start: () => this.start(),
       again: () => this.start(),
@@ -153,6 +158,7 @@ export class App {
 
   /** Startet eine neue Partie; Aufruf aus einem Klick, damit Maus und Ton freigegeben sind. */
   start() {
+    this._fullscreen();
     this.audio.start();
     this.audio.ui('go');
     this.input.lock();
@@ -182,7 +188,20 @@ export class App {
     $('hud').hidden = false;
     this.menu.hide();
     this.hud.banner('Bereit machen', `${this.match.teams.length > 1 ? `${this.match.actors.length} Teilnehmer` : ''} · Absprung in ${AIR.unlockDelay} Sekunden`);
+    if (this.input.touch && innerHeight > innerWidth) this.hud.notice('Quer gehalten siehst du mehr');
     this.canvas.focus?.();
+  }
+
+  /** Auf Android füllt das Spiel den Bildschirm quer; Safari kennt beides nicht und bleibt im Fenster. */
+  _fullscreen() {
+    const root = document.documentElement;
+    if (!this.input.touch || document.fullscreenElement || !root.requestFullscreen || !screen.orientation?.lock) return;
+    root.requestFullscreen({ navigationUI: 'hide' }).then(() => screen.orientation.lock('landscape')).catch(() => {});
+  }
+
+  _emote(index) {
+    this.hud.openWheel(false);
+    this.session?.act({ type: 'emote', index });
   }
 
   _bindMatch() {
@@ -290,6 +309,10 @@ export class App {
       if (this.expectUnlock) { this.expectUnlock = false; return; }
       if (this.state === 'spiel' && !this.inventory.open && !this.map.open && !this.resultShown) this.pause();
     });
+    input.on('mode', (touch) => {
+      if (touch && input.locked) { this.expectUnlock = true; document.exitPointerLock(); }
+      if (this.menu.view) this.menu.refresh();
+    });
     input.on('denied', () => { if (this.state === 'spiel') this.hud.notice('Mausfang nicht erlaubt: Blick folgt dem Mauszeiger'); });
     input.on('retry', () => { if (this.state === 'spiel' && !this.paused) this.hud.notice('Ins Bild klicken, um weiterzuspielen'); });
     input.on('click', () => { if (this.state === 'spiel' && !this.paused && !this.inventory.open && !this.map.open) input.lock(); });
@@ -307,9 +330,7 @@ export class App {
     });
     input.on('up', (a) => {
       if (a === 'emote' && this.hud.wheel.open) {
-        const i = this.hud.wheel.pick;
-        this.hud.openWheel(false);
-        this.session?.act({ type: 'emote', index: i });
+        this._emote(this.hud.wheel.pick);
       }
     });
     input.on('press', (a) => this._press(a));
@@ -339,13 +360,13 @@ export class App {
     } else if (a === 'seat' && p.vehicle) {
       const n = p.vehicle.seats.length;
       for (let i = 1; i < n; i++) if (s.act({ type: 'seat', seat: (p.seat + i) % n })) break;
-    } else if (a === 'crouch' && settings.get('crouchToggle')) this.stance = this.stance === 1 ? 0 : 1;
+    } else if (a === 'crouch' && (settings.get('crouchToggle') || this.input.touch)) this.stance = this.stance === 1 ? 0 : 1;
     else if (a === 'prone') this.stance = this.stance === 2 ? 0 : 2;
     else if (a === 'jump') { if (this.stance > 0 && p.mode === 'ground') this.stance = 0; else this.tapJump = true; } else if (a === 'reload') this.tapReload = true;
     else if (a === 'view') {
       if (p.mode === 'vehicle') this.vehicleShoulder = !this.vehicleShoulder; else this.shoulder = !this.shoulder;
     } else if (a === 'ping') s.act({ type: 'ping' });
-    else if (a === 'emote') { if (p.mode === 'ground') this.hud.openWheel(true); } else if (a === 'drop' && p.inv.active < 2) s.act({ type: 'drop', ref: `w${p.inv.active}` });
+    else if (a === 'emote') { if (p.mode === 'ground') this.hud.openWheel(!this.hud.wheel.open); } else if (a === 'drop' && p.inv.active < 2) s.act({ type: 'drop', ref: `w${p.inv.active}` });
   }
 
   _nearVehicle() {
@@ -373,8 +394,8 @@ export class App {
       return;
     }
     const ads = p.ads > 0.5 ? settings.get('adsSensitivity') * (this.rig.cam.fov / 58) : 1;
-    const k = 0.0021 * settings.get('sensitivity') * ads;
-    if (this.hud.wheel.open) this.hud.steerWheel(m.x, m.y);
+    const k = input.touch ? 0.0056 * settings.get('touchSensitivity') * ads * this._assist(p, dt, m) : 0.0021 * settings.get('sensitivity') * ads;
+    if (this.hud.wheel.open && !input.touch) this.hud.steerWheel(m.x, m.y);
     else if (!busy) {
       const dx = m.x * k, dy = m.y * k * (settings.get('invertY') ? -1 : 1);
       this.yaw = wrapAngle(this.yaw - dx);
@@ -389,9 +410,10 @@ export class App {
       this.pitch = damp(this.pitch, -0.12, 2, dt);
     }
     const h = (a) => !busy && input.held(a);
-    const fwd = (h('forward') ? 1 : 0) - (h('back') ? 1 : 0), right = (h('right') ? 1 : 0) - (h('left') ? 1 : 0);
+    const stick = busy ? { x: 0, y: 0 } : input.stick;
+    const fwd = clamp((h('forward') ? 1 : 0) - (h('back') ? 1 : 0) + stick.y, -1, 1), right = clamp((h('right') ? 1 : 0) - (h('left') ? 1 : 0) + stick.x, -1, 1);
     const sprint = h('sprint');
-    if (!settings.get('crouchToggle') && this.stance < 2) this.stance = h('crouch') ? 1 : 0;
+    if (!settings.get('crouchToggle') && !input.touch && this.stance < 2) this.stance = h('crouch') ? 1 : 0;
     if (sprint && fwd > 0 && this.stance > 0) this.stance = 0;
     // Kurzes Antippen zählt auch dann, wenn die Taste vor dem nächsten Bild schon wieder losgelassen ist
     const jump = (h('jump') || this.tapJump) && !(this.stance > 0 && p.mode === 'ground');
@@ -404,6 +426,45 @@ export class App {
       fire: !busy && !this.hud.wheel.open && fire, ads: !busy && input.aim, reload, slot: this.slot ?? -1,
     });
     this.slot = -1;
+  }
+
+  /**
+   * Zielhilfe für Touch: Nahe an einer sichtbaren Figur dreht sich der Blick langsamer und folgt ihr leicht,
+   * solange ein Daumen arbeitet. Liefert den Faktor für die Drehgeschwindigkeit. Geschossen wird nie von selbst.
+   */
+  _assist(p, dt, m) {
+    if (!settings.get('aimAssist') || !p.alive || !p.inv.activeGun() || (p.mode === 'vehicle' ? p.seat === 0 : p.mode !== 'ground')) { this.assist = null; return 1; }
+    const { cam } = this.rig;
+    const look = (o) => {
+      const dx = o.x - cam.x, dz = o.z - cam.z, flat = Math.hypot(dx, dz);
+      const at = (h) => Math.atan2(o.y + o.height * h - cam.y, flat);
+      return { flat, yaw: wrapAngle(Math.atan2(-dx, -dz) - this.yaw), pitch: clamp(this.pitch, at(0.35), at(0.92)) - this.pitch };
+    };
+    this.assistT = (this.assistT || 0) - dt;
+    if (this.assistT <= 0) {
+      this.assistT = 0.12;
+      this.assist = null;
+      let best = 0.1;
+      for (const o of this.match.actors) {
+        if (!o.alive || o.team === p.team || o.mode !== 'ground') continue;
+        const l = look(o), off = Math.hypot(l.yaw, l.pitch);
+        if (l.flat > 130 || off > best) continue;
+        const y = o.y + o.height * 0.7;
+        if (!this.world.grid.lineOfSight(cam.x, cam.y, cam.z, o.x, y, o.z) || this.match.combat.smokeBlocks(cam.x, cam.y, cam.z, o.x, y, o.z)) continue;
+        best = off;
+        this.assist = o;
+      }
+    }
+    if (!this.assist?.alive) return 1;
+    const l = look(this.assist);
+    if (Math.hypot(l.yaw, l.pitch) > 0.12) return 1;
+    const { input } = this;
+    if (m.x || m.y || input.fire || input.stick.x || input.stick.y) {
+      const f = 1 - Math.exp(-(p.ads > 0.5 ? 3 : 1.8) * dt);
+      this.yaw = wrapAngle(this.yaw + l.yaw * f);
+      this.pitch += l.pitch * f;
+    }
+    return Math.hypot(l.yaw, l.pitch) < Math.max(0.045, 0.7 / l.flat) ? 0.55 : 0.8;
   }
 
   _third(p) {
@@ -490,6 +551,10 @@ export class App {
     this.sound.update(real, cam, a, view.atmosphere.day);
     if (!$('hud').hidden) {
       this.hud.update(dt, { subject: a, camera: view.camera, yaw: cam.yaw, alpha, scoped: cam.scoped, firstPerson: cam.firstPerson, spectating: this.spectating, interaction: own && a.alive && !this.inventory.open ? match.findInteraction(a) : null, fps: this.fps });
+      if (this.input.touch) {
+        const near = own && this._nearVehicle();
+        this.touch.update({ player, spectating: this.spectating, nearVehicle: near, stance: this.stance });
+      }
       if (this.map.open) this.map.draw(match, a.team, a, alpha);
       this.inventory.refresh();
     }

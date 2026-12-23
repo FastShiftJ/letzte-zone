@@ -112,7 +112,10 @@ export class View {
 
   _size() {
     const w = window.innerWidth, h = window.innerHeight;
-    this.renderer.setPixelRatio(Math.min(Math.max(window.devicePixelRatio || 1, this.q.minPixelRatio || 0), this.q.maxPixelRatio) * this.scale);
+    // Kleine Bildschirme mit hoher Pixeldichte dürfen feiner rechnen, solange das Punktbudget der Stufe reicht
+    const small = Math.min(2, Math.sqrt((this.q.maxPixelRatio ** 2 * 900000) / (w * h)));
+    const max = Math.max(this.q.maxPixelRatio, small);
+    this.renderer.setPixelRatio(Math.min(Math.max(window.devicePixelRatio || 1, this.q.minPixelRatio || 0), max) * this.scale);
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
   }

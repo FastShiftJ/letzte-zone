@@ -1,4 +1,4 @@
-// Eingabe: Tastatur, Maus und Pointer Lock. Übersetzt Tastencodes anhand der Belegung in Aktionen.
+// Eingabe: Tastatur, Maus und Pointer Lock, dazu die Werte der Touchsteuerung (ui/touch.js). Übersetzt Tastencodes anhand der Belegung in Aktionen.
 import { Emitter } from './emitter.js';
 import { learnKey, settings } from './settings.js';
 
@@ -12,6 +12,8 @@ export class Input extends Emitter {
     this.fire = false;
     this.aim = false;
     this.tapFire = false;                   // Klick, der zwischen zwei Bildern begann und endete
+    this.stick = { x: 0, y: 0 };            // Bewegungsstick, -1 bis 1, y nach vorn
+    this.touch = matchMedia('(hover: none) and (pointer: coarse)').matches;
     this.locked = false;
     this.everLocked = false;
     this.promised = false;
@@ -19,6 +21,16 @@ export class Input extends Emitter {
     this.enabled = false;                   // nur während einer Partie werden Spieltasten abgefangen
     this.fallback = false;                  // Ziehen mit der Maus, wenn Pointer Lock nicht erlaubt ist
 
+    // Geräte mit Touch und Maus wechseln die Bedienung mit der ersten Berührung oder dem ersten Klick
+    document.body.classList.toggle('touch', this.touch);
+    addEventListener('pointerdown', (e) => {
+      const touch = e.pointerType !== 'mouse';
+      if (touch === this.touch) return;
+      this.touch = touch;
+      document.body.classList.toggle('touch', touch);
+      this.release();
+      this.emit('mode', touch);
+    }, true);
     addEventListener('keydown', (e) => this._key(e, true));
     addEventListener('keyup', (e) => this._key(e, false));
     addEventListener('blur', () => this.release());
@@ -26,6 +38,7 @@ export class Input extends Emitter {
     addEventListener('mouseup', (e) => this._button(e, false));
     canvas.addEventListener('contextmenu', (e) => e.preventDefault());
     addEventListener('mousemove', (e) => {
+      if (this.touch) return;
       if (!this.locked && !(this.fallback && this.enabled)) return;
       // Manche Browser melden beim Einrasten einzelne Ausreißer
       if (Math.abs(e.movementX) > 400 || Math.abs(e.movementY) > 400) return;
@@ -52,7 +65,7 @@ export class Input extends Emitter {
   /** Muss aus einem Klick heraus aufgerufen werden. */
   lock() {
     this.fallback = false;
-    if (document.pointerLockElement === this.canvas) return;
+    if (this.touch || document.pointerLockElement === this.canvas) return;
     if (!this.canvas.requestPointerLock) { this._denied(); return; }
     // Kurz nach Esc sperrt der Browser den Mausfang; das ist nur vorübergehend. Wurde er auf dieser Seite
     // noch nie gewährt (etwa in einem eingebetteten Rahmen), bleibt es beim Blick per Mauszeiger.
@@ -83,6 +96,7 @@ export class Input extends Emitter {
     this.aim = false;
     this.tapFire = false;
     this.dx = this.dy = 0;
+    this.emit('release');
   }
 
   _action(code) {
@@ -121,6 +135,7 @@ export class Input extends Emitter {
   }
 
   _button(e, on) {
+    if (this.touch) return;
     if (on && !this.locked && !this.fallback) { this.emit('click'); return; }
     if (e.button === 0) { this.fire = on; if (on) this.tapFire = true; }
     else if (e.button === 2) this.aim = on;

@@ -10,7 +10,7 @@ export function el(tag, props = {}, ...children) {
     else if (k.startsWith('on')) n.addEventListener(k.slice(2), v);
     else n.setAttribute(k, v === true ? '' : v);
   }
-  n.append(...children.flat().filter((c) => c !== null && c !== undefined && c !== false));
+  n.append(...children.flat(2).filter((c) => c !== null && c !== undefined && c !== false));
   return n;
 }
 
@@ -41,3 +41,11 @@ export function toggle(n, name, on) {
 }
 
 export const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+
+/**
+ * Schließen-Knopf. Bei Touch reagiert er schon beim Loslassen: Wurde zuvor etwas gezogen und dabei neu aufgebaut,
+ * verschluckt der Browser den nächsten Klick.
+ */
+export const closeButton = (id, fn) => el('button', {
+  type: 'button', class: 'close', id, text: 'Schließen', onclick: fn, onpointerup: (e) => { if (e.pointerType !== 'mouse') fn(); },
+});

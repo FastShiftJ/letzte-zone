@@ -32,7 +32,12 @@ export class Menu {
     this.hooks = hooks;
     this.view = null;
     root.addEventListener('click', (e) => { if (e.target.closest('button, input')) hooks.click(); });
-    settings.on('change', ({ name }) => { if (name === 'keys' && (this.view === 'settings' || this.view === 'help')) this._sheet(this.view, this.back); });
+    settings.on('change', ({ name }) => { if (name === 'keys') this.refresh(); });
+  }
+
+  /** Zeichnet Einstellungen und Anleitung neu, etwa nach dem Wechsel zwischen Maus und Touch. */
+  refresh() {
+    if (this.view === 'settings' || this.view === 'help') this._sheet(this.view, this.back);
   }
 
   hide() {
@@ -70,7 +75,7 @@ export class Menu {
       choice('daytime', 'Tageszeit', DAYTIME, settings.get('daytime'), (k) => { settings.set('daytime', k); }),
       el('div', { class: 'links' }, el('button', { type: 'button', id: 'open-help', text: 'Anleitung', onclick: () => this._sheet('help', () => this.lobby()) }), el('button', { type: 'button', id: 'open-settings', text: 'Einstellungen', onclick: () => this._sheet('settings', () => this.lobby()) })),
       el('div', { class: 'go' }, el('button', { type: 'button', class: 'primary', id: 'start', text: 'Partie starten', onclick: () => this.hooks.start() })));
-    this._show('lobby', form, el('p', { class: 'touch-note', text: 'Zum Spielen brauchst du Tastatur und Maus.' }));
+    this._show('lobby', form);
   }
 
   // ---------------------------------------------------------------- Einstellungen und Anleitung
@@ -91,6 +96,10 @@ export class Menu {
         check('auto-res', 'Auflösung automatisch an die Bildrate anpassen', 'autoResolution'),
         check('show-fps', 'Bildrate anzeigen', 'showFps'),
         range('fov', 'Sichtfeld', 'fov', 70, 110, 1, (v) => `${v}°`),
+        navigator.maxTouchPoints > 0 && [el('h3', { text: 'Touch' }),
+          range('touch-sens', 'Empfindlichkeit', 'touchSensitivity', 0.3, 3, 0.05, (v) => v.toFixed(2).replace('.', ',')),
+          range('touch-size', 'Größe der Tasten', 'touchSize', 0.8, 1.4, 0.05, (v) => `${Math.round(v * 100)} %`),
+          check('aim-assist', 'Zielhilfe bei Touchbedienung', 'aimAssist')],
         el('h3', { text: 'Maus' }),
         range('sens', 'Empfindlichkeit', 'sensitivity', 0.1, 4, 0.05, (v) => v.toFixed(2).replace('.', ',')),
         range('ads-sens', 'Empfindlichkeit beim Zielen', 'adsSensitivity', 0.1, 2, 0.05, (v) => v.toFixed(2).replace('.', ',')),
@@ -113,7 +122,13 @@ export class Menu {
   }
 
   _help() {
+    const touch = document.body.classList.contains('touch');
     const k = settings.get('keys');
+    const touchRows = [
+      ['Bewegen, fahren und lenken', 'Linker Daumen'], ['Sprinten', 'Stick weit nach vorn über den Rand ziehen'], ['Umsehen', 'Rechts wischen, auch vom Feuerknopf aus'],
+      ['Feuern, werfen, heilen', 'Großer Knopf rechts'], ['Zielen', 'Visierknopf an- und ausschalten'], ['Springen, Fallschirm, Aufheben, Einsteigen', 'Hinweis in der Bildmitte antippen'],
+      ['Waffe, Granate, Heilung wählen', 'Platz unten antippen'], ['Karte', 'Minimap antippen'], ['Inventar', 'Rucksack oben links'], ['Pause', 'Oben links'],
+    ];
     const rows = [
       [['forward', 'left', 'back', 'right'], 'Bewegen, im Fahrzeug lenken und Gas geben'], [['jump'], 'Springen, aus dem Bus abspringen, Fallschirm öffnen, Handbremse'],
       [['sprint'], 'Sprinten'], [['crouch', 'prone'], 'Ducken und hinlegen'], [['reload'], 'Nachladen'], [['interact'], 'Aufheben und Kisten öffnen'],
@@ -123,7 +138,7 @@ export class Menu {
     return el('div', { class: 'sheet-body two' },
       el('section', {}, el('h3', { text: 'So läuft eine Partie' }),
         el('ol', {},
-          el('li', { text: 'Der Bus überfliegt die Insel. Nach dem Countdown springst du ab und steuerst mit Maus und Tasten, wo du landest.' }),
+          el('li', { text: `Der Bus überfliegt die Insel. Nach dem Countdown springst du ab und steuerst ${touch ? 'mit beiden Daumen' : 'mit Maus und Tasten'}, wo du landest.` }),
           el('li', { text: 'Der Fallschirm öffnet sich von selbst. Nase nach unten bedeutet Tempo; zu hart gelandet kostet Leben.' }),
           el('li', { text: 'Waffen, Munition und Westen liegen in Gebäuden und Kisten. Die Farbe zeigt die Seltenheit: Grau, Grün, Blau, Violett, Gold.' }),
           el('li', { text: 'Der weiße Kreis auf der Karte ist die nächste sichere Zone. Außerhalb verlierst du Leben, mit jeder Phase schneller.' }),
@@ -134,7 +149,7 @@ export class Menu {
           el('li', { text: 'Holz, Glas und dünnes Blech lassen sich durchschießen, Beton nicht.' }),
           el('li', { text: 'Kugeln fallen auf Entfernung ab. Auf weite Ziele musst du höher zielen und vorhalten.' }))),
       el('section', {}, el('h3', { text: 'Steuerung' }),
-        el('div', { class: 'keys' }, el('p', {}, el('span', { text: 'Umsehen' }), el('kbd', { text: 'Maus' })), el('p', {}, el('span', { text: 'Feuern, werfen, heilen' }), el('kbd', { text: 'Linke Maustaste' })), el('p', {}, el('span', { text: 'Zielen' }), el('kbd', { text: 'Rechte Maustaste' })),
+        touch ? el('div', { class: 'keys' }, touchRows.map(([a, b]) => el('p', {}, el('span', { text: a }), el('b', { text: b })))) : el('div', { class: 'keys' }, el('p', {}, el('span', { text: 'Umsehen' }), el('kbd', { text: 'Maus' })), el('p', {}, el('span', { text: 'Feuern, werfen, heilen' }), el('kbd', { text: 'Linke Maustaste' })), el('p', {}, el('span', { text: 'Zielen' }), el('kbd', { text: 'Rechte Maustaste' })),
           rows.map(([a, t]) => el('p', {}, el('span', { text: t }), el('span', { class: 'caps' }, a.map((x) => el('kbd', { text: keyName(k[x]) }))))), el('p', {}, el('span', { text: 'Pause' }), el('kbd', { text: 'Esc' })))));
   }
 
