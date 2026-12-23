@@ -379,7 +379,7 @@ export class App {
     if (p.mode !== 'ground') return null;
     for (const v of this.match.vehicles.list) {
       const q = Math.hypot(v.x - p.x, v.z - p.z);
-      if (v.alive && v.seats.includes(null) && q < d && Math.abs(v.y - p.y) < 3) { d = q; best = v; }
+      if (this.match.vehicles.freeFor(p, v) && q < d && Math.abs(v.y - p.y) < 3) { d = q; best = v; }
     }
     return best;
   }

@@ -133,8 +133,8 @@ Spielt je eine Partie Solo, Duo und Squad nur mit Bots und prüft Ablauf und Zus
 - **Bildrate auf echter Hardware nicht gemessen.** Entwickelt und geprüft wurde mit einem Software-Renderer. Das Ziel von
   60 Bildern pro Sekunde ist unbestätigt. Bei Ruckeln hilft eine niedrigere Grafikstufe.
 - Kein echter Mehrspielermodus.
-- Bots bleiben im Erdgeschoss. Fahrzeuge nutzen sie nur als Teammitglied: Sie steigen bei dir ein, feuern vom Beifahrersitz
-  und übernehmen das Steuer, wenn du den Platz wechselst.
+- Bots bleiben im Erdgeschoss. Autos nehmen sie vor allem, wenn die nächste Zone weit weg ist; aus dem fahrenden Auto
+  schießen nur ihre Mitfahrer.
 - Türöffnungen haben keine beweglichen Türen. Kein Niederschlagen und Wiederbeleben, keine Versorgungsabwürfe.
 - Wasser spiegelt Himmel und Umgebungslicht, nicht Gebäude und Bäume.
 - Kein Gamepad. Die Touchsteuerung ist in Chromium mit simulierten Berührungen geprüft, nicht auf echten Geräten.
@@ -145,4 +145,4 @@ Spielt je eine Partie Solo, Duo und Squad nur mit Bots und prüft Ablauf und Zus
 2. Mehrspieler: `js/sim` auf einem Node.js-Server laufen lassen, Befehle per WebSocket senden, Zustand 20-mal pro Sekunde verteilen.
 3. Eigene Figur vorhersagen und mit dem Serverstand abgleichen, andere Figuren verzögert interpolieren.
 4. Treffer auf dem Server prüfen und dabei die Laufzeit der Schießenden zurückrechnen.
-5. Bots Treppen und Fahrzeuge beibringen, danach Wiederbeleben und Versorgungsabwürfe.
+5. Bots Treppen beibringen, danach Wiederbeleben und Versorgungsabwürfe.

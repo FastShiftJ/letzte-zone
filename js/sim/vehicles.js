@@ -26,7 +26,7 @@ export class Vehicles {
       px: x, py: y, pz: z, pyaw: yaw, ppitch: 0, proll: 0,
       vx: 0, vy: 0, vz: 0, speed: 0, steer: 0, spin: 0, slip: 0,
       hp: def.hp, alive: true, seats: new Array(def.seats).fill(null), driver: null, lastHurtBy: null,
-      grounded: true, wheelY: [0, 0, 0, 0], color: this.match.rng.pick(colors), throttle: 0, hitT: 0,
+      claim: null, grounded: true, wheelY: [0, 0, 0, 0], color: this.match.rng.pick(colors), throttle: 0, hitT: 0,
     };
     this.list.push(v);
     return v;
@@ -41,8 +41,13 @@ export class Vehicles {
     return out;
   }
 
+  /** Freier Platz für diese Figur? Bei fremden Teams steigt niemand ein. */
+  freeFor(actor, v) {
+    return v.alive && v.seats.includes(null) && v.seats.every((s) => !s || s.team === actor.team);
+  }
+
   enter(actor, v) {
-    if (!v.alive || actor.mode !== 'ground') return false;
+    if (actor.mode !== 'ground' || !this.freeFor(actor, v)) return false;
     const seat = v.seats.indexOf(null);
     if (seat < 0) return false;
     v.seats[seat] = actor;

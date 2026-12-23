@@ -1,5 +1,6 @@
 // Wegfindung für Bots: feines 1-m-Gitter (A*) für Nahziele und Gebäudeeingänge,
-// darüber ein grobes 16-m-Gitter für lange Strecken über die Insel.
+// darüber ein grobes 16-m-Gitter für lange Strecken über die Insel. Fahrzeuge haben ein eigenes 2-m-Gitter,
+// das nur Stellen enthält, an denen ein Auto Platz hat, und Straßen bevorzugt.
 import { HALF, PLAYER, WORLD_SIZE } from '../../config.js';
 import { WEDGE } from '../world/colliders.js';
 
@@ -7,6 +8,8 @@ const S = WORLD_SIZE;
 const C = 16;
 const M = S / C;
 const CLEAR = 0.29;
+const D = 2;
+const N = S / D;
 const DIRS = [[1, 0, 1], [-1, 0, 1], [0, 1, 1], [0, -1, 1], [1, 1, 1.414], [1, -1, 1.414], [-1, 1, 1.414], [-1, -1, 1.414]];
 
 /** Binärer Heap über Knotennummern mit externer Prioritätstabelle. */
@@ -62,6 +65,7 @@ export class Navigation {
     this.run = 0;
     this._build();
     this._buildCoarse();
+    this._buildDrive();
   }
 
   _build() {
@@ -137,6 +141,164 @@ export class Navigation {
     this.cg = new Float32Array(M * M);
     this.cf = new Float32Array(M * M);
     this.cp = new Int32Array(M * M);
+  }
+
+  _buildDrive() {
+    const { world, cost, y } = this;
+    // Abstand jeder feinen Zelle zum nächsten Hindernis, für Autos auch Wasser, Steilhang und Kante (Zehntelmeter)
+    const gap = new Uint8Array(S * S).fill(60);
+    for (let j = 0; j < S; j++) {
+      for (let i = 0; i < S; i++) {
+        const id = j * S + i;
+        const edge = i === 0 || j === 0 || i === S - 1 || j === S - 1;
+        if (edge || !cost[id] || y[id] < -0.5) { gap[id] = 0; continue; }
+        // Straßenrampen dürfen steiler sein als offenes Gelände
+        const step = Math.abs(world.roadSide[world.maskIndex(i + 0.5 - HALF, j + 0.5 - HALF)]) < 5.4 ? 1.25 : 0.7;
+        if (Math.abs(y[id] - y[id + 1]) > step || Math.abs(y[id] - y[id + S]) > step) gap[id] = 0;
+      }
+    }
+    for (let j = 1; j < S - 1; j++) {
+      for (let i = 1; i < S - 1; i++) {
+        const id = j * S + i;
+        gap[id] = Math.min(gap[id], gap[id - 1] + 10, gap[id - S] + 10, gap[id - S - 1] + 14, gap[id - S + 1] + 14);
+      }
+    }
+    for (let j = S - 2; j > 0; j--) {
+      for (let i = S - 2; i > 0; i--) {
+        const id = j * S + i;
+        gap[id] = Math.min(gap[id], gap[id + 1] + 10, gap[id + S] + 10, gap[id + S + 1] + 14, gap[id + S - 1] + 14);
+      }
+    }
+    this.drive = new Float32Array(N * N);        // Fahrkosten, 0 = kein Durchkommen
+    for (let j = 1; j < N - 1; j++) {
+      for (let i = 1; i < N - 1; i++) {
+        // Die Zellmitte liegt auf der Ecke von vier feinen Zellen
+        const a = (j * D + 1) * S + i * D + 1;
+        const room = Math.min(gap[a], gap[a - 1], gap[a - S], gap[a - S - 1]);
+        if (room < 14) continue;
+        const x = i * D + 1 - HALF, z = j * D + 1 - HALF;
+        const deck = y[a] - world.field.height(x, z) > 0.4;
+        const ny = deck ? 1 : world.field.normal(x, z).y;
+        const road = deck || Math.abs(world.roadSide[world.maskIndex(x, z)]) < 3.6;
+        if (ny < (road ? 0.62 : 0.76)) continue;
+        this.drive[j * N + i] = (road ? 1 : 1.9) + (ny < 0.9 ? 1.6 : 0) + (room < 26 ? 1.2 : 0);
+      }
+    }
+    // Zusammenhängende Gebiete: Ziele jenseits davon sind mit dem Auto unerreichbar
+    this.region = new Uint16Array(N * N);
+    this.regionSize = [0];
+    const stack = [];
+    for (let s = 0; s < N * N; s++) {
+      if (!this.drive[s] || this.region[s]) continue;
+      const r = this.regionSize.length;
+      let n = 0;
+      this.region[s] = r;
+      stack.push(s);
+      while (stack.length) {
+        const id = stack.pop();
+        n++;
+        for (const q of [id - 1, id + 1, id - N, id + N]) if (this.drive[q] && !this.region[q]) { this.region[q] = r; stack.push(q); }
+      }
+      this.regionSize.push(n);
+    }
+    this.dg = new Float32Array(N * N);
+    this.df = new Float32Array(N * N);
+    this.dp = new Int32Array(N * N);
+    this.dDone = new Uint8Array(N * N);
+  }
+
+  /** Nächste befahrbare Stelle, auf Wunsch nur im angegebenen Gebiet: { x, z, id, region } oder null. */
+  driveSpot(x, z, region = 0, maxR = 8) {
+    const ci = Math.floor((x + HALF) / D), cj = Math.floor((z + HALF) / D);
+    let best = -1, bd = Infinity;
+    for (let r = 0; r <= maxR && best < 0; r++) {
+      for (let j = Math.max(0, cj - r); j <= Math.min(N - 1, cj + r); j++) {
+        for (let i = Math.max(0, ci - r); i <= Math.min(N - 1, ci + r); i++) {
+          const id = j * N + i;
+          if (Math.max(Math.abs(i - ci), Math.abs(j - cj)) !== r || !this.drive[id] || (region && this.region[id] !== region)) continue;
+          const d = (i - ci) ** 2 + (j - cj) ** 2;
+          if (d < bd) { bd = d; best = id; }
+        }
+      }
+    }
+    return best < 0 ? null : { x: (best % N) * D + 1 - HALF, z: ((best / N) | 0) * D + 1 - HALF, id: best, region: this.region[best] };
+  }
+
+  /**
+   * Fahrweg als geglättete Punktfolge im Abstand von etwa 2 m, jeweils mit Höchsttempo v; null ohne Verbindung.
+   * Lange Wege rechnen über mehrere Aufrufe verteilt: undefined heißt „mit demselben owner noch einmal fragen“.
+   */
+  drivePath(owner, ax, az, bx, bz, budget = 2500) {
+    const { drive, dg, df, dp, dDone } = this;
+    let job = this.job;
+    if (job && job.owner !== owner) {
+      // Es rechnet immer nur einer; wer nicht mehr nachfragt, verliert den Platz
+      if (++job.idle < 40) return undefined;
+      job = null;
+    }
+    if (!job) {
+      const from = this.driveSpot(ax, az);
+      const to = from && this.driveSpot(bx, bz, from.region, 20);
+      if (!to) { this.job = null; return null; }
+      dg.fill(Infinity);
+      dDone.fill(0);
+      job = this.job = { owner, from, to, heap: new Heap(df), idle: 0 };
+      dg[from.id] = 0;
+      df[from.id] = 0;
+      dp[from.id] = -1;
+      job.heap.push(from.id);
+    }
+    job.idle = 0;
+    const { to, heap } = job;
+    const gi = to.id % N, gj = (to.id / N) | 0;
+    let n = 0;
+    while (heap.a.length) {
+      if (n++ > budget) return undefined;
+      const cur = heap.pop();
+      if (cur === to.id) break;
+      if (dDone[cur]) continue;
+      dDone[cur] = 1;
+      const ci = cur % N, cj = (cur / N) | 0;
+      for (const [di, dj, w] of DIRS) {
+        const id = cur + dj * N + di;
+        if (!drive[id] || dDone[id]) continue;
+        if (di && dj && (!drive[cur + di] || !drive[cur + dj * N])) continue;
+        const ng = dg[cur] + drive[id] * w;
+        if (ng >= dg[id]) continue;
+        dg[id] = ng;
+        df[id] = ng + Math.hypot(ci + di - gi, cj + dj - gj) * 1.3;
+        dp[id] = cur;
+        heap.push(id);
+      }
+    }
+    this.job = null;
+    if (dg[to.id] === Infinity) return null;
+    const p = [];
+    for (let id = to.id; id !== -1; id = dp[id]) p.push({ x: (id % N) * D + 1 - HALF, z: ((id / N) | 0) * D + 1 - HALF, v: 40 });
+    p.reverse();
+    // Die Treppenform des Gitters zu fahrbaren Bögen glätten
+    for (let k = 0; k < 5; k++) {
+      let px = p[0].x, pz = p[0].z;
+      for (let i = 1; i < p.length - 1; i++) {
+        const { x, z } = p[i];
+        p[i].x = (px + 2 * x + p[i + 1].x) / 4;
+        p[i].z = (pz + 2 * z + p[i + 1].z) / 4;
+        px = x;
+        pz = z;
+      }
+    }
+    const y = p.map((q) => this.groundLevel(q.x, q.z));
+    // Kurventempo aus dem Radius über je drei Punkte, dazu ein Limit für Kuppen und steiles Gefälle
+    for (let i = 3; i < p.length - 3; i++) {
+      const a = p[i - 3], b = p[i], c = p[i + 3];
+      const ux = b.x - a.x, uz = b.z - a.z, wx = c.x - b.x, wz = c.z - b.z;
+      const turn = Math.abs(Math.atan2(ux * wz - uz * wx, ux * wx + uz * wz));
+      const l = Math.hypot(ux, uz) || 1;
+      const up = (y[i] - y[i - 3]) / l, down = (y[i + 3] - y[i]) / l;
+      const crest = Math.max(up - down, 0.01);
+      p[i].v = Math.max(5, Math.min(Math.sqrt((6.5 * l) / Math.max(turn, 0.02)), Math.sqrt((8 * l) / crest), down < -0.3 ? 4.5 / -down : 40));
+    }
+    return p;
   }
 
   cell(x, z) {

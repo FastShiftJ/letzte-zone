@@ -37,6 +37,7 @@ export class Match {
     this.winner = null;
     resetActorIds();
     world.resetDynamic();
+    world.nav.job = null;
 
     this.combat = new Combat(this);
     this.bus = new Bus(this.rng);
@@ -139,7 +140,7 @@ export class Match {
       if (!c.open && Math.abs(c.x - a.x) < 3 && Math.abs(c.z - a.z) < 3) test(c.x, c.y + 0.3, c.z, 2.6, () => ({ type: 'chest', id: c.id, x: c.x, y: c.y, z: c.z }));
     }
     for (const v of this.vehicles.list) {
-      if (v.alive && v.seats.includes(null) && Math.abs(v.x - a.x) < 4 && Math.abs(v.z - a.z) < 4) test(v.x, v.y + 0.9, v.z, 3.6, () => ({ type: 'vehicle', id: v.id, vehicle: v, x: v.x, y: v.y + 1, z: v.z }));
+      if (this.vehicles.freeFor(a, v) && Math.abs(v.x - a.x) < 4 && Math.abs(v.z - a.z) < 4) test(v.x, v.y + 0.9, v.z, 3.6, () => ({ type: 'vehicle', id: v.id, vehicle: v, x: v.x, y: v.y + 1, z: v.z }));
     }
     return best;
   }
