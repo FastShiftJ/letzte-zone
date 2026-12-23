@@ -6,9 +6,12 @@ import { settings } from './core/settings.js';
 import { AudioEngine } from './audio/audio.js';
 import { Soundscape } from './audio/soundscape.js';
 import { CameraRig } from './cameraRig.js';
+import { Party } from './net/party.js';
+import { cleanCode } from './net/room.js';
 import { LocalSession } from './net/session.js';
 import { renderIcons } from './render/icons.js';
 import { View } from './render/renderer.js';
+import { Actor } from './sim/actor.js';
 import { Match } from './sim/match.js';
 import { World } from './sim/world/world.js';
 import { makeHit } from './sim/world/colliders.js';
@@ -16,6 +19,7 @@ import { Hud } from './ui/hud.js';
 import { InventoryPanel } from './ui/inventoryPanel.js';
 import { Menu } from './ui/menu.js';
 import { BigMap } from './ui/minimap.js';
+import { NameTags } from './ui/nameTags.js';
 import { TouchControls } from './ui/touch.js';
 import { bakeWorldMap } from './ui/worldMap.js';
 
@@ -56,17 +60,25 @@ export class App {
     const close = () => { if (this.inventory.open || this.map.open) this._togglePanel(); };
     this.inventory = new InventoryPanel($('inventory'), icons, (a) => this.session?.act(a), close);
     this.map = new BigMap($('map'), map, this.world, (x, z) => this.session?.act({ type: 'ping', x, z }), close);
-    this.menu = new Menu($('menu'), {
+    this.party = new Party(this.world);
+    this.names = new NameTags($('names'));
+    this.menu = new Menu($('menu'), this.party, {
       start: () => this.start(),
       again: () => this.start(),
       resume: () => this.resume(),
-      quit: () => this.lobby(),
+      quit: () => { this.party.quit(); this.lobby(); },
       spectate: () => this.spectate(),
-      colorChanged: (c) => this._heroColor(c),
+      nameChanged: () => { this.names.rename(this.hero, settings.get('name')); this.party.updateMe(); },
+      colorChanged: (c) => { this._heroColor(c); this.party.updateMe(); },
+      host: () => this.party.host(),
+      join: (code) => this.party.join(code),
+      leave: () => { this.party.leave(); this._address(); this._partyChanged(); },
+      enter: () => { this.audio.start(); this.party.enter(); },
       captureKey: (fn) => { this.input.capture = fn; },
       click: () => { this.audio.start(); this.audio.ui(); },
     });
     this._bindInput();
+    this._bindParty();
     settings.on('change', ({ name }) => {
       if (name === 'quality') { this.view.applyQuality(); if (this.match) this.view.viewmodel.setColor(settings.get('color')); }
       if (name === 'autoResolution') { this.view.scale = 1; this.view.resize(); }
@@ -74,7 +86,11 @@ export class App {
     });
     addEventListener('resize', () => this.view.resize());
     document.addEventListener('visibilitychange', () => {
-      if (document.hidden && this.state === 'spiel') this.pause();
+      if (document.hidden && this.state === 'spiel') {
+        // Ein Tab im Hintergrund rechnet nicht weiter: gemeinsame Partien lieber sauber verlassen als alle warten lassen
+        if (this.party.active) this._abandon();
+        else this.pause();
+      }
       this.audio.suspend(document.hidden);
     });
     this._backdrop();
@@ -82,6 +98,9 @@ export class App {
     await this.view.warmup();
     await progress(1, 'Bereit');
     this.lobby();
+    // Einladungslink: gleich verbinden
+    const code = cleanCode(new URLSearchParams(location.search).get('room'));
+    if (code.length === 4) this.party.join(code);
     this.last = performance.now();
     requestAnimationFrame((t) => this._frame(t));
   }
@@ -107,9 +126,95 @@ export class App {
     m.bus.active = false;
     this.hero = a;
     this.match = null;
+    this.lineup = null;
     this.view.startMatch(m);
     this.view.atmosphere.setMode(settings.get('daytime'));
     this.heroMatch = m;
+  }
+
+  // ---------------------------------------------------------------- Mehrspieler
+
+  _bindParty() {
+    const { party } = this;
+    party.on('change', () => this._partyChanged());
+    party.on('start', ({ session, scene }) => {
+      this._begin(session, scene);
+      // Mausfang und Ton erlaubt der Browser nur nach einer Eingabe
+      if (this.input.touch) return;
+      if (navigator.userActivation?.isActive) { this.input.lock(); return; }
+      this.paused = true;
+      this.input.enabled = false;
+      this.menu.enter();
+    });
+    party.on('stop', () => { if (this.state === 'spiel') this.lobby(); });
+    party.on('notice', ({ text }) => { if (this.state === 'spiel') this.hud.notice(text); });
+    party.on('lost', ({ text, host }) => {
+      this._address();
+      if (this.state !== 'spiel') { this._partyChanged(); return; }
+      // Der Gastgeber behält seine Partie, für alle anderen ist sie zu Ende
+      if (host) this.hud.notice(text);
+      else this.lobby();
+    });
+    addEventListener('pagehide', () => party.leave());
+    // Zurück aus dem Zwischenspeicher des Browsers: Die Verbindung ist dann bereits beendet
+    addEventListener('pageshow', (e) => { if (e.persisted && this.state === 'lobby') this._partyChanged(); });
+  }
+
+  _abandon() {
+    const host = this.party.role === 'host';
+    this.party.leave();
+    this.party.error = host ? 'Du hast den Tab gewechselt. Damit ist der Raum geschlossen und die Partie beendet.' : 'Du hast den Tab gewechselt und damit den Raum verlassen. Mit „Beitreten“ kommst du zurück.';
+    this._address();
+    this.lobby();
+  }
+
+  /** Mitspieler behalten den Code in der Adresse, damit Neuladen wieder in den Raum führt. */
+  _address() {
+    const { role, code } = this.party;
+    try {
+      history.replaceState(null, '', role === 'client' ? `?room=${code}` : location.pathname);
+    } catch {
+      // Eingebettete Rahmen verbieten das teilweise; das Spiel braucht es nicht
+    }
+  }
+
+  _partyChanged() {
+    if (this.party.role === 'client' && !location.search.includes(this.party.code)) this._address();
+    if (this.state !== 'lobby') return;
+    this._lineup();
+    this.menu.partyChanged();
+  }
+
+  /** Stellt alle aus dem Raum neben die eigene Figur. */
+  _lineup() {
+    const { party, hero, heroMatch: m } = this;
+    const others = party.others;
+    const key = JSON.stringify(others);
+    if (this.lineup !== key) {
+      this.lineup = key;
+      m.actors.length = 1;
+      const rx = Math.cos(hero.yaw), rz = -Math.sin(hero.yaw);
+      others.forEach((p, i) => {
+        const a = new Actor({ name: p.name, team: 0, isBot: false, color: p.color });
+        const side = [1.3, -1.3, 2.55][i], back = [0.25, 0.3, 0.55][i];
+        const x = hero.x + rx * side + Math.sin(hero.yaw) * back, z = hero.z + rz * side + Math.cos(hero.yaw) * back;
+        Object.assign(a, { mode: 'ground', grounded: true, x, z, px: x, pz: z });
+        a.y = a.py = this.world.groundY(x, z);
+        a.yaw = a.pyaw = hero.yaw - side * 0.12;
+        a.sinceShot = 9;
+        a.inv.weapons[0] = { kind: ['smg', 'shotgun', 'dmr'][i], count: 1, rarity: 2, mag: 1 };
+        a.inv.active = 0;
+        a.inv.vest = { kind: ['vest1', 'vest3', 'vest2'][i], count: 1, durability: 100 };
+        a.inv.backpack = { kind: ['pack1', 'pack2', 'pack1'][i], count: 1 };
+        m.actors.push(a);
+      });
+      this.view.characters.reset(m);
+      const mid = others.length === 3 ? 0.65 : others.length === 1 ? 0.65 : 0;
+      this.group = others.length ? { count: others.length, x: hero.x + rx * mid, y: hero.y, z: hero.z + rz * mid } : null;
+    }
+    const me = party.players.find((p) => p.id === party.id);
+    const note = (p) => (p.id === 0 ? 'Gastgeber' : '');
+    this.names.set(!party.active ? [] : [{ actor: hero, name: me?.name || settings.get('name'), note: me && note(me) }, ...others.map((p, i) => ({ actor: m.actors[i + 1], name: p.name, note: note(p) }))]);
   }
 
   /** Freier Platz am Hang mit Blick auf Altenburg. */
@@ -153,30 +258,49 @@ export class App {
     this._backdrop();
     this.state = 'lobby';
     $('hud').hidden = true;
+    this._lineup();
     this.menu.lobby();
   }
 
   /** Startet eine neue Partie; Aufruf aus einem Klick, damit Maus und Ton freigegeben sind. */
   start() {
+    if (this.party.busy) return;
     this._fullscreen();
     this.audio.start();
     this.audio.ui('go');
     this.input.lock();
-    this.session?.close();
+    const { party, view } = this;
+    if (party.active) {
+      const session = party.launch(() => ({ hour: view.atmosphere.hour, running: view.atmosphere.running }));
+      this._begin(session, party.options.daytime);
+      party.announce();
+      return;
+    }
     const s = settings.values;
-    this.session = new LocalSession(this.world, { mode: s.mode, difficulty: s.difficulty, players: s.players, playerName: s.name, color: s.color });
+    this._begin(new LocalSession(this.world, { mode: s.mode, difficulty: s.difficulty, players: s.players, playerName: s.name, color: s.color }), s.daytime);
+  }
+
+  /** Bindet Darstellung, Anzeige und Ton an eine neue Sitzung. scene = Tageszeit-Vorgabe oder { hour, running } vom Gastgeber. */
+  _begin(session, scene) {
+    this.session?.close();
+    this._panels(false);
+    this.names.set([]);
+    this.session = session;
     this.match = this.session.match;
     this.player = this.session.player;
     this.subject = this.player;
     this.view.startMatch(this.match);
-    this.view.atmosphere.setMode(s.daytime);
-    this.view.viewmodel.setColor(s.color);
+    this.view.atmosphere.setMode(typeof scene === 'string' ? scene : 'zyklus');
+    if (scene.hour !== undefined) Object.assign(this.view.atmosphere, { hour: scene.hour, running: scene.running });
+    this.view.viewmodel.setColor(this.player.color);
     this.hud.bind(this.match, this.player);
     this.sound.bind(this.match, this.player);
     this._bindMatch();
     this.rig.reset();
-    this.yaw = this.match.bus.yaw;
-    this.pitch = -0.3;
+    // Wer später dazukommt, übernimmt die Blickrichtung der Figur
+    const inBus = this.player.mode === 'bus';
+    this.yaw = inBus ? this.match.bus.yaw : this.player.yaw;
+    this.pitch = inBus ? -0.3 : 0;
     this.stance = 0;
     this.resultT = 0;
     this.spectating = false;
@@ -187,7 +311,8 @@ export class App {
     Object.assign(this.view.tint, { hurt: 0, low: 0, zone: 0, fade: 1, flash: 0 });
     $('hud').hidden = false;
     this.menu.hide();
-    this.hud.banner('Bereit machen', `${this.match.teams.length > 1 ? `${this.match.actors.length} Teilnehmer` : ''} · Absprung in ${AIR.unlockDelay} Sekunden`);
+    if (!inBus) this.hud.banner('Du bist dabei', 'Du übernimmst die Figur eines Bots');
+    else this.hud.banner('Bereit machen', `${this.match.teams.length > 1 ? `${this.match.actors.length} Teilnehmer` : ''} · Absprung in ${AIR.unlockDelay} Sekunden`);
     if (this.input.touch && innerHeight > innerWidth) this.hud.notice('Quer gehalten siehst du mehr');
     this.canvas.focus?.();
   }
@@ -222,6 +347,13 @@ export class App {
       rig.addShake(clamp(1.25 - d / 34, 0, 1.1));
       view.tint.flash = Math.max(view.tint.flash, clamp(0.7 - d / 16, 0, 0.7));
     });
+    ev.on('down', (e) => {
+      if (e.target !== this.player) return;
+      this.stance = 0;
+      this.input.aim = false;
+      if (this.inventory.open) this._togglePanel();
+      rig.addShake(0.6);
+    });
     ev.on('shot', (e) => { if (e.actor === this.subject) rig.addShake(e.kind === 'sniper' || e.kind === 'shotgun' ? 0.24 : 0.07); });
     ev.on('vehicleEnter', (e) => { if (e.actor === this.player) { this.yaw = e.vehicle.yaw; this.pitch = -0.12; this.lookIdle = 9; } });
     ev.on('vehicleExit', (e) => { if (e.actor === this.player) this.stance = 0; });
@@ -241,12 +373,15 @@ export class App {
     this.input.unlock();
     this.input.enabled = false;
     this.menu.pause(this.spectating);
+    // Neutrale Eingabe: Die gemeinsame Partie läuft hinter dem Menü weiter
+    this.slot = -1;
   }
 
   resume() {
     this.paused = false;
     this.menu.hide();
     this.input.enabled = true;
+    this.audio.start();
     this.input.lock();
   }
 
@@ -265,6 +400,7 @@ export class App {
 
   spectate() {
     this.resultShown = false;
+    this.paused = false;
     this.spectating = true;
     this.menu.hide();
     $('hud').hidden = false;
@@ -348,8 +484,12 @@ export class App {
     }
     const p = this.player, s = this.session;
     if (!p.alive) return;
-    if (a === 'inventory' || a === 'map') { this._togglePanel(a); return; }
+    if (a === 'map' || (a === 'inventory' && !p.downed)) { this._togglePanel(a); return; }
     if (this.inventory.open || this.map.open) return;
+    if (p.downed) {
+      if (a === 'ping') s.act({ type: 'ping' });
+      return;
+    }
     if (a.startsWith('slot')) this.slot = +a[4] - 1;
     else if (a === 'interact') {
       const t = this.match.findInteraction(p);
@@ -376,7 +516,7 @@ export class App {
   _nearVehicle() {
     const p = this.player;
     let best = null, d = 4.3;
-    if (p.mode !== 'ground') return null;
+    if (p.mode !== 'ground' || p.downed) return null;
     for (const v of this.match.vehicles.list) {
       const q = Math.hypot(v.x - p.x, v.z - p.z);
       if (this.match.vehicles.freeFor(p, v) && q < d && Math.abs(v.y - p.y) < 3) { d = q; best = v; }
@@ -388,9 +528,10 @@ export class App {
   _control(dt) {
     const { input, player: p } = this;
     const m = input.consume(), fire = input.firing();
-    const busy = this.inventory.open || this.map.open;
+    const busy = this.inventory.open || this.map.open || this.paused;
     this.mouse = { x: 0, y: 0 };
     if (this.spectating) {
+      if (this.paused) return;
       if (fire && !this.wasFire) this._nextSubject(1);
       else if (input.aim && !this.wasAim) this._nextSubject(-1);
       this.wasFire = fire;
@@ -524,12 +665,16 @@ export class App {
     let cam;
     if (this.state === 'lobby') {
       this.hero.sinceShot = 9;
-      cam = rig.menu(this.time, this.hero);
+      cam = rig.menu(this.time, this.hero, this.party.active ? this.group : null);
       view.update(dt, 1, cam);
+      this.names.update(view.camera);
       this.sound.match = null;
       this.sound.update(dt, cam, null, view.atmosphere.day);
     } else if (this.state === 'spiel') {
-      cam = this._play(this.paused ? 0 : dt, dt);
+      // Eine gemeinsame Partie hält für niemanden an
+      cam = this._play(this.paused && !this.party.active ? 0 : dt, dt);
+      this.party.watch();
+      if (this.state !== 'spiel') return;
     } else return;
     if (draw) view.render(dt);
   }
@@ -549,7 +694,7 @@ export class App {
     tint.hurt = Math.max(0, tint.hurt - dt * 1.4);
     tint.flash = Math.max(0, tint.flash - dt * 1.6);
     tint.fade = Math.max(0, tint.fade - dt * 1.1);
-    tint.low = damp(tint.low, a.alive && a.hp < 30 ? 1 - a.hp / 30 : 0, 3, dt);
+    tint.low = damp(tint.low, a.downed ? 0.55 : a.alive && a.hp < 30 ? 1 - a.hp / 30 : 0, 3, dt);
     tint.zone = damp(tint.zone, a.alive && a.mode !== 'bus' && match.zone.active && match.zone.outside(a.x, a.z) ? 1 : 0, 2.5, dt);
     view.update(dt, alpha, cam);
     this.sound.update(real, cam, a, view.atmosphere.day);

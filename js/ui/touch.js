@@ -168,7 +168,7 @@ export class TouchControls {
     const a = s.player;
     this.watching = s.spectating;
     const live = a.alive && !s.spectating;
-    const ground = live && a.mode === 'ground', ride = live && a.mode === 'vehicle', driver = ride && a.seat === 0;
+    const ground = live && a.mode === 'ground' && !a.downed, ride = live && a.mode === 'vehicle', driver = ride && a.seat === 0;
     const gun = a.inv.activeGun();
     if (input.aim && (!gun || driver || !(ground || ride))) input.aim = false;
     const show = (id, on) => toggle(b[id], 'off', !on);

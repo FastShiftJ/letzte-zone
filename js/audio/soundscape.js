@@ -35,6 +35,8 @@ export class Soundscape {
     on('pickup', (e) => { if (own(e)) a.pickup(itemRarity(e.item)); });
     on('useStart', (e) => { if (own(e)) a.heal(false); });
     on('useEnd', (e) => { if (own(e)) a.heal(true); });
+    on('down', (e) => { if (e.target.team === player.team) a.hurt(40, false); });
+    on('revived', (e) => { if (e.target === player || e.actor === player) a.heal(true); });
     on('ping', (e) => { if (e.actor.team === player.team) a.ping(e.ping.kind); });
     on('jumpBus', (e) => { if (own(e)) a.chute(false, null, true); });
     on('hit', (e) => {

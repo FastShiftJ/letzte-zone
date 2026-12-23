@@ -57,7 +57,7 @@ export class Vehicles {
     actor.stance = 0;
     actor.use = null;
     actor.emote = null;
-    this._seat(actor);
+    this.seat(actor);
     this.match.events.emit('vehicleEnter', { actor, vehicle: v });
     return true;
   }
@@ -111,7 +111,8 @@ export class Vehicles {
     this.match.events.emit('vehicleExit', { actor, vehicle: v });
   }
 
-  _seat(a) {
+  /** Setzt eine Figur auf ihren Platz im Fahrzeug. */
+  seat(a) {
     const v = a.vehicle;
     const s = v.def.seatPos[a.seat];
     this.toWorld(v, s[0], s[1], s[2], a);
@@ -122,14 +123,29 @@ export class Vehicles {
     a.eyeH = 1.05;
   }
 
+  /** Lage des vorigen Schritts merken (für Interpolation). */
+  remember(v) {
+    v.px = v.x; v.py = v.y; v.pz = v.z;
+    v.pyaw = v.yaw; v.ppitch = v.pitch; v.proll = v.roll;
+  }
+
   step(dt) {
     for (const v of this.list) {
-      v.px = v.x; v.py = v.y; v.pz = v.z;
-      v.pyaw = v.yaw; v.ppitch = v.pitch; v.proll = v.roll;
+      this.remember(v);
+      // Am Steuer sitzt ein entfernter Spieler: Sein Rechner fährt, hier wird nur nachgeführt
+      const remote = v.alive && v.seats[0]?.remote;
+      if (remote) {
+        v.driver = v.seats[0];
+        v.settled = false;
+        remote.driveVehicle(v, dt);
+        if (Math.abs(v.speed) > 1) this.match.noise(v.x, v.y, v.z, 60 + Math.abs(v.speed), v.driver, 'engine');
+        for (const a of v.seats) if (a) this.seat(a);
+        continue;
+      }
       const idle = !v.seats.some(Boolean) && Math.abs(v.speed) < 0.05 && v.grounded && v.settled;
       if (idle) continue;
       this._drive(v, dt);
-      for (const a of v.seats) if (a) this._seat(a);
+      for (const a of v.seats) if (a) this.seat(a);
     }
     this._separate();
   }

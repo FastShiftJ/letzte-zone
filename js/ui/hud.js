@@ -1,5 +1,5 @@
 // Anzeige im Spiel. Liest nur den Zustand; Meldungen kommen über Ereignisse.
-import { AIR, EMOTES, RARITY, WEAPONS } from '../config.js';
+import { AIR, EMOTES, PLAYER, RARITY, WEAPONS } from '../config.js';
 import { clamp, DEG } from '../core/math.js';
 import { keyName, settings } from '../core/settings.js';
 import { currentSpread } from '../sim/combat.js';
@@ -97,8 +97,8 @@ export class Hud {
     const { members } = match.teams[player.team];
     if (members.length > 1) {
       members.forEach((a, i) => {
-        const m = { a, hp: el('i'), sh: el('i', { class: 's' }), state: el('small') };
-        m.root = el('div', { class: 'mate' }, el('b', { style: `background:${TEAM_COLORS[i % 4]}`, text: i + 1 }), el('span', { text: a.name }), m.state, el('u', {}, m.hp, m.sh));
+        const m = { a, hp: el('i'), sh: el('i', { class: 's' }), state: el('small'), name: el('span', { text: a.name }) };
+        m.root = el('div', { class: 'mate' }, el('b', { style: `background:${TEAM_COLORS[i % 4]}`, text: i + 1 }), m.name, m.state, el('u', {}, m.hp, m.sh));
         this.n.team.append(m.root);
         this.members.push(m);
       });
@@ -111,6 +111,12 @@ export class Hud {
     this.banner('');
     const ev = match.events;
     ev.on('kill', (e) => this._kill(e));
+    ev.on('down', (e) => this._down(e));
+    ev.on('revived', (e) => {
+      if (e.target === this.player) this.banner('Wieder auf den Beinen', `${e.actor.name} hat dir geholfen`);
+      else if (e.target.team === this.player.team) this.banner(`${e.target.name} steht wieder`, '');
+    });
+    ev.on('roster', (e) => this._roster(e));
     ev.on('hit', (e) => this._hit(e));
     ev.on('zone', (e) => {
       if (e.kind === 'shrink') this.banner('Die Zone schrumpft', `Schaden außerhalb: ${match.zone.dps} pro Sekunde`, 'warn');
@@ -157,6 +163,20 @@ export class Hud {
     if (killer === this.player && target !== this.player) {
       this.banner(`${target.name} eliminiert`, `${this.player.stats.kills}. Eliminierung${info.dist > 1 ? ` · ${Math.round(info.dist)} m` : ''}${info.part === 'head' ? ' · Kopftreffer' : ''}`, 'kill');
     } else if (target !== this.player && target.team === this.player.team) this.banner(`${target.name} ist ausgeschieden`, killer ? `durch ${killer.name}` : CAUSE[info.kind] || '', 'warn');
+  }
+
+  _down({ target, killer, info }) {
+    const me = this.player;
+    if (target === me) this.banner('Du bist am Boden', 'Kriech zu deinem Team, es kann dir aufhelfen', 'warn');
+    else if (target.team === me.team) this.banner(`${target.name} ist am Boden`, 'Lauf hin und hilf auf', 'warn');
+    else if (killer === me) this.banner(`${target.name} zu Boden gebracht`, info.dist > 1 ? `${Math.round(info.dist)} m` : '', 'kill');
+  }
+
+  /** Jemand übernimmt eine Figur oder gibt sie an einen Bot ab. */
+  _roster({ actor, name, isBot }) {
+    const m = this.members.find((q) => q.a === actor);
+    if (m) m.name.textContent = name;
+    if (actor !== this.player) this.notice(isBot ? `${name} ist gegangen, ein Bot spielt weiter` : `${name} spielt jetzt mit`);
   }
 
   _hit(e) {
@@ -219,7 +239,7 @@ export class Hud {
 
     // Lebensenergie, Schild und Ausrüstung
     setStyle(this.healthFill, 'width', `${clamp(a.hp, 0, 100).toFixed(1)}%`);
-    toggle(this.healthFill, 'low', a.hp < 30);
+    toggle(this.healthFill, 'low', a.hp < 30 || a.downed);
     setText(n['health-n'], Math.ceil(a.hp));
     setStyle(this.shieldFill, 'width', `${clamp(a.shield, 0, 100).toFixed(1)}%`);
     setText(n['shield-n'], a.shield > 0 ? Math.ceil(a.shield) : '');
@@ -250,7 +270,7 @@ export class Hud {
     // Fadenkreuz weitet sich mit der tatsächlichen Streuung
     const gun = inv.activeGun();
     const st = gunStats(gun);
-    const show = own && a.alive && grounded && !s.scoped && !a.sprinting && !(a.vehicle && a.seat === 0) && !(s.firstPerson && a.ads > 0.6 && gun);
+    const show = own && a.alive && !a.downed && !a.reviving && grounded && !s.scoped && !a.sprinting && !(a.vehicle && a.seat === 0) && !(s.firstPerson && a.ads > 0.6 && gun);
     toggle(n.cross, 'on', show);
     if (show) {
       const spread = gun ? currentSpread(a, st) : 0.9;
@@ -270,12 +290,13 @@ export class Hud {
     }
 
     this._prompt(s, a, own);
-    const busy = a.use || (a.reloadT > 0 && gun ? { reload: true } : null);
+    const help = a.reviving || a.helper?.reviving;
+    const busy = help || a.use || (a.reloadT > 0 && gun ? { reload: true } : null);
     n.use.hidden = !busy;
     if (busy) {
-      const k = a.use ? a.use.t / a.use.total : 1 - a.reloadT / (a.reloadTotal || 1);
+      const k = help ? help.t / PLAYER.downed.revive : a.use ? a.use.t / a.use.total : 1 - a.reloadT / (a.reloadTotal || 1);
       setStyle(n['use-ring'], 'stroke-dashoffset', (1 - clamp(k, 0, 1)).toFixed(3));
-      setText(n['use-text'], a.use ? itemInfo(a.use.kind).name : 'Nachladen');
+      setText(n['use-text'], help ? (a.reviving ? `Du hilfst ${help.target.name} auf` : `${a.helper.name} hilft dir auf`) : a.use ? itemInfo(a.use.kind).name : 'Nachladen');
     }
     this._tags(s, a);
 
@@ -343,7 +364,8 @@ export class Hud {
       setStyle(m.sh, 'width', `${m.a.alive ? clamp(m.a.shield, 0, 100) : 0}%`);
       toggle(m.root, 'dead', !m.a.alive);
       toggle(m.root, 'self', m.a === subject);
-      setText(m.state, !m.a.alive ? 'ausgeschieden' : m.a.mode === 'vehicle' ? 'im Fahrzeug' : m.a.mode === 'chute' ? 'am Schirm' : m.a.use ? 'heilt' : '');
+      toggle(m.root, 'down', m.a.downed);
+      setText(m.state, !m.a.alive ? 'ausgeschieden' : m.a.downed ? (m.a.helper ? 'wird versorgt' : 'am Boden') : m.a.mode === 'vehicle' ? 'im Fahrzeug' : m.a.mode === 'chute' ? 'am Schirm' : m.a.use ? 'heilt' : '');
     }
   }
 
@@ -395,7 +417,8 @@ export class Hud {
     const k = settings.get('keys');
     let key = null, text = '', rarity;
     const { bus } = this.match;
-    if (own && a.alive) {
+    if (own && a.downed) text = a.helper ? 'Bleib liegen' : `Am Boden: noch ${Math.max(1, Math.ceil(a.hp))} % Kraft`;
+    else if (own && a.alive) {
       if (a.mode === 'bus') {
         key = bus.canJump ? k.jump : null;
         text = bus.canJump ? 'Abspringen' : `Absprung in ${Math.ceil(bus.countdown)}`;
@@ -406,6 +429,7 @@ export class Hud {
         const t = s.interaction;
         key = t.type === 'vehicle' ? k.vehicle : k.interact;
         if (t.type === 'chest') text = 'Kiste öffnen';
+        else if (t.type === 'revive') text = `${t.actor.name} aufhelfen`;
         else if (t.type === 'vehicle') text = `${t.vehicle.def.name} ${t.vehicle.seats[0] ? 'mitfahren' : 'fahren'}`;
         else {
           const { item } = t.entry;
@@ -420,7 +444,7 @@ export class Hud {
     this.promptId = id;
     this.promptAction = key && Object.keys(k).find((x) => k[x] === key);
     n.prompt.hidden = !text;
-    n.prompt.className = `prompt${key ? '' : ' count'}`;
+    n.prompt.className = `prompt${key ? '' : own && a.downed ? ' fallen' : ' count'}`;
     n.prompt.replaceChildren(...(text ? [key && el('kbd', { text: keyName(key) }), el('span', { text, style: rarity === undefined ? null : `color:${RARITY[rarity].color}` })].filter(Boolean) : []));
   }
 
@@ -442,8 +466,9 @@ export class Hud {
       if (!t.a) continue;
       const m = t.a;
       if (!m.alive || m === a || m.mode === 'bus') { toggle(t.root, 'on', false); continue; }
+      toggle(t.root, 'down', m.downed);
       const d = Math.hypot(m.x - a.x, m.z - a.z);
-      place(t, m.px + (m.x - m.px) * s.alpha, m.py + (m.y - m.py) * s.alpha + (m.mode === 'vehicle' ? 2.1 : m.height + 0.25), m.pz + (m.z - m.pz) * s.alpha, `${m.name}  ${Math.round(d)} m`);
+      place(t, m.px + (m.x - m.px) * s.alpha, m.py + (m.y - m.py) * s.alpha + (m.mode === 'vehicle' ? 2.1 : m.height + 0.25), m.pz + (m.z - m.pz) * s.alpha, `${m.name}  ${m.downed ? 'am Boden · ' : ''}${Math.round(d)} m`);
     }
     const ping = this.match.teamPing(a.team);
     if (ping && this.match.time - ping.t < 14) place(this.pingTag, ping.x, ping.y + 0.4, ping.z, `${PING_NAME[ping.kind]}  ${Math.round(Math.hypot(ping.x - a.x, ping.z - a.z))} m`);

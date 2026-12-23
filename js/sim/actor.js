@@ -57,6 +57,13 @@ export class Actor {
     this.seat = -1;
     this.emote = null;
     this.emoteT = 0;
+    this.downed = false;                    // liegt am Boden und wartet auf Hilfe
+    this.downs = 0;
+    this.downT = 0;
+    this.downBy = null;
+    this.downInfo = null;
+    this.helper = null;                     // wer dieser Figur gerade aufhilft
+    this.reviving = null;                   // { target, t }: wem diese Figur gerade aufhilft
     this.lastHurtT = -99;
     this.lastHurtBy = null;
     this.alive = true;
@@ -122,7 +129,9 @@ export function hitActor(a, ox, oy, oz, dx, dy, dz, maxT) {
   if (along < -2 || along > maxT + 2) return null;
   const off2 = cx * cx + cy * cy + cz * cz - along * along;
   if (off2 > 4) return null;
-  const fx = -Math.sin(a.yaw), fz = -Math.cos(a.yaw);
+  // Wer am Boden liegt, hat die Füße vorn und den Kopf hinten
+  const way = a.downed ? 1 : -1;
+  const fx = way * Math.sin(a.yaw), fz = way * Math.cos(a.yaw);
   let head, torso, legs;
   if (a.mode === 'vehicle') {
     head = [a.x, a.y + 1.05, a.z];

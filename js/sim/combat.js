@@ -60,14 +60,9 @@ function stepUse(match, a, dt) {
   const u = a.use;
   u.t += dt;
   if (u.t < u.total) return;
-  const it = ITEMS[u.kind];
   a.use = null;
   if (a.inv.take(u.kind, 1) === 0) return;
-  const before = a.hp + a.shield;
-  if (it.hp) a.hp = Math.max(a.hp, Math.min(it.hpMax, a.hp + it.hp));
-  if (it.shield) a.shield = Math.max(a.shield, Math.min(it.shieldMax, a.shield + it.shield));
-  if (it.boost) a.boost = it.boost;
-  a.stats.healed += a.hp + a.shield - before;
+  match.heal(a, u.kind);
   match.events.emit('useEnd', { actor: a, kind: u.kind });
 }
 
@@ -191,20 +186,8 @@ export class Combat {
     a.emote = null;
     const d = this.aimDir(a, { x: 0, y: 0, z: 0 });
     const spread = currentSpread(a, s) * DEG;
-    // Orthonormalbasis quer zur Schussrichtung
-    const h = Math.hypot(d.x, d.z) || 1e-6;
-    const rx = -d.z / h, rz = d.x / h;
-    const ux = -rz * d.y, uy = h, uz = rx * d.y;
     const oy = a.mode === 'vehicle' ? a.y + 1.05 : a.eyeY();
-    for (let p = 0; p < s.pellets; p++) {
-      const ang = match.rng() * Math.PI * 2;
-      const r = Math.sqrt(match.rng()) * spread;
-      const cx = Math.cos(ang) * r, cy = Math.sin(ang) * r;
-      let vx = d.x + rx * cx + ux * cy, vy = d.y + uy * cy, vz = d.z + rz * cx + uz * cy;
-      const l = Math.hypot(vx, vy, vz);
-      vx /= l; vy /= l; vz /= l;
-      this.spawnBullet(a, gun.kind, s, a.x, oy, a.z, vx, vy, vz);
-    }
+    this.pellets(a, gun.kind, s, a.x, oy, a.z, d, spread);
     const rec = s.recoil[Math.min(a.shotIndex, s.recoil.length - 1)];
     const ctrl = s.kick * (a.stance === 2 ? 0.6 : a.stance === 1 ? 0.8 : 1);
     a.recoilX += (rec[0] + (match.rng() - 0.5) * 0.12) * ctrl;
@@ -214,6 +197,22 @@ export class Combat {
     match.events.emit('shot', { actor: a, kind: gun.kind, x: a.x, y: oy, z: a.z, dir: d });
     match.noise(a.x, oy, a.z, s.loudness, a, 'shot');
     if (gun.mag === 0 && a.isBot) startReload(match, a);
+  }
+
+  /** Alle Kugeln eines Schusses mit zufälliger Streuung um die Richtung d. */
+  pellets(owner, kind, s, x, y, z, d, spread, ghost = false) {
+    // Orthonormalbasis quer zur Schussrichtung
+    const h = Math.hypot(d.x, d.z) || 1e-6;
+    const rx = -d.z / h, rz = d.x / h;
+    const ux = -rz * d.y, uy = h, uz = rx * d.y;
+    for (let p = 0; p < s.pellets; p++) {
+      const ang = this.match.rng() * Math.PI * 2;
+      const r = Math.sqrt(this.match.rng()) * spread;
+      const cx = Math.cos(ang) * r, cy = Math.sin(ang) * r;
+      const vx = d.x + rx * cx + ux * cy, vy = d.y + uy * cy, vz = d.z + rz * cx + uz * cy;
+      const l = Math.hypot(vx, vy, vz);
+      this.spawnBullet(owner, kind, s, x, y, z, vx / l, vy / l, vz / l).ghost = ghost;
+    }
   }
 
   spawnBullet(owner, kind, s, x, y, z, dx, dy, dz) {
@@ -235,6 +234,8 @@ export class Combat {
     b.power = 1;
     b.t = 0;
     b.whiz = null;
+    b.ghost = false;                       // nur sichtbar: Treffer meldet der Rechner des Schützen
+    return b;
   }
 
   step(dt) {
@@ -270,6 +271,11 @@ export class Combat {
       this._whiz(b, dx, dy, dz, bestT);
       const x = b.x + dx * bestT, y = b.y + dy * bestT, z = b.z + dz * bestT;
       b.dist += bestT;
+      if (victim && b.ghost) {
+        b.active = false;
+        b.x = x; b.y = y; b.z = z;
+        return;
+      }
       if (victim) {
         const s = b.stats;
         const mult = part === 'head' ? s.head : part === 'legs' ? 0.8 : 1;
@@ -280,7 +286,7 @@ export class Combat {
         return;
       }
       if (vehicle) {
-        match.vehicles.damage(vehicle, b.stats.damage * b.power * 0.9, b.owner);
+        if (!b.ghost) match.vehicles.damage(vehicle, b.stats.damage * b.power * 0.9, b.owner);
         match.events.emit('impact', { x, y, z, nx: vh.nx, ny: vh.ny, nz: vh.nz, surface: 'metall', kind: b.kind, dynamic: true });
         b.active = false;
         b.x = x; b.y = y; b.z = z;
@@ -294,7 +300,7 @@ export class Combat {
       const c = HIT.collider;
       const surface = match.world.surfaceAt(x, y, z, c);
       if (c && c.glass !== undefined) {
-        match.breakGlass(c.glass, dx, dz);
+        if (!b.ghost) match.breakGlass(c.glass, dx, dz);
         b.x = x + dx * 0.05; b.y = y + dy * 0.05; b.z = z + dz * 0.05;
         remain -= HIT.t + 0.05;
         continue;
@@ -374,7 +380,7 @@ export class Combat {
       vx: d.x * v + a.vx * 0.6, vy: d.y * v + 3.4, vz: d.z * v + a.vz * 0.6,
     });
     a.throwT = 0;
-    this.match.events.emit('throw', { actor: a, kind });
+    this.match.events.emit('throw', { actor: a, kind, grenade: this.grenades[this.grenades.length - 1] });
   }
 
   _stepGrenades(dt) {
@@ -390,8 +396,10 @@ export class Combat {
         const len = speed * dt;
         match.world.grid.raycast(g.x, g.y, g.z, dx, dy, dz, len + 0.08, HIT);
         if (HIT.t < len + 0.08) {
-          if (HIT.collider && HIT.collider.glass !== undefined) match.breakGlass(HIT.collider.glass, dx, dz);
-          else {
+          if (HIT.collider && HIT.collider.glass !== undefined) {
+            if (!g.ghost) match.breakGlass(HIT.collider.glass, dx, dz);
+            g.x += dx * len; g.y += dy * len; g.z += dz * len;
+          } else {
             // Abprall mit Dämpfung
             const k = Math.max(0, HIT.t - 0.08);
             g.x += dx * k; g.y += dy * k; g.z += dz * k;
@@ -407,13 +415,18 @@ export class Combat {
       }
       if (g.t >= g.fuse) {
         this.grenades.splice(i, 1);
+        if (g.ghost) continue;
         if (g.kind === 'frag') this.explode(g.x, g.y + 0.1, g.z, 8.5, 125, g.owner, 'frag');
         else {
-          this.smokes.push({ x: g.x, y: g.y + 1.2, z: g.z, t: 0, r: 1, life: 17 });
+          this.addSmoke(g.x, g.y, g.z);
           match.events.emit('smoke', { x: g.x, y: g.y, z: g.z, life: 17 });
         }
       }
     }
+  }
+
+  addSmoke(x, y, z, t = 0) {
+    this.smokes.push({ x, y: y + 1.2, z, t, r: 1, life: 17 });
   }
 
   explode(x, y, z, radius, damage, owner, kind) {

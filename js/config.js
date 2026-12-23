@@ -35,6 +35,8 @@ export const PLAYER = {
   height: [1.8, 1.25, 0.55],             // Stehen, Ducken, Liegen
   eye: [1.64, 1.1, 0.36],
   speed: { walk: 4.3, sprint: 6.7, crouch: 2.3, prone: 1.0, swim: 2.4 },
+  // Am Boden: Kriechtempo, Sekunden bis zum Ausscheiden (jedes Mal kürzer), Dauer und Reichweite des Aufhelfens
+  downed: { speed: 0.95, bleed: [60, 40, 25], revive: 5, reach: 2.4, hp: 30 },
   accelGround: 12,
   accelAir: 2.2,
   gravity: 16,

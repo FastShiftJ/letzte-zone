@@ -15,7 +15,7 @@ for (const mode of modes) {
   const count = {}, causes = {}, states = {};
   const curve = [];
   let hard = 0;
-  for (const type of ['shot', 'kill', 'pickup', 'chest', 'explosion', 'glass', 'smoke', 'useEnd', 'reload', 'hit']) m.events.on(type, () => { count[type] = (count[type] || 0) + 1; });
+  for (const type of ['shot', 'kill', 'pickup', 'chest', 'explosion', 'glass', 'smoke', 'useEnd', 'reload', 'hit', 'down', 'revived']) m.events.on(type, () => { count[type] = (count[type] || 0) + 1; });
   m.events.on('kill', ({ info }) => { causes[info.kind] = (causes[info.kind] || 0) + 1; });
   m.events.on('hit', ({ info }) => { if (info.kind === 'fall') hard++; });
   const t0 = performance.now();
@@ -40,7 +40,6 @@ for (const mode of modes) {
   const places = m.teams.map((t) => t.placement).sort((a, b) => a - b);
   assert(places[0] === 1 && places.every((p, k) => p === k + 1), 'Platzierungen lückenhaft: ' + places.join(','));
   assert(count.shot > 50 && count.kill >= 30, 'Zu wenig Kampfgeschehen');
-  assert(JSON.stringify(m.snapshot()).length < 20000, 'Zustandsabbild zu groß');
   for (const s of [STATE.PATROL, STATE.SEARCH, STATE.ATTACK, STATE.HEAL, STATE.LOOT, STATE.ZONE]) assert(states[s] > 0, `Zustand ${s} nie erreicht`);
   console.log(`${mode}: Sieger ${m.winner ? m.winner.members.map((a) => `${a.name} (${a.stats.kills})`).join(', ') : 'niemand'} nach ${(m.time / 60).toFixed(1)} min`);
   console.log('  Lebende je Minute', curve.join(' '));

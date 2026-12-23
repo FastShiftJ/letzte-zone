@@ -115,6 +115,8 @@ export class CameraRig {
         cam.roll = -lerp(v.proll, v.roll, alpha) * 0.6;
         cam.firstPerson = true;
       } else this._boom(vx, vy + 1.7, vz, yaw, pitch, 0, v.def.length * 1.65, dt);
+    } else if (a.downed) {
+      this._boom(x, y + 0.85, z, yaw, Math.min(pitch, 0.1), 0, 3.3, dt);
     } else if (a.mode === 'dead') {
       this._boom(x, y + 0.7, z, yaw + match.time * 0.12, Math.min(pitch, -0.35), 0, 4.6, dt);
     } else {
@@ -167,18 +169,23 @@ export class CameraRig {
   }
 
   /** Lobbybild: Figur im Vordergrund, dahinter die Insel; langsames Schwenken. */
-  menu(t, hero) {
+  menu(t, hero, group = null) {
     const { cam } = this;
-    const a = hero.yaw + Math.PI + 0.42 + Math.sin(t * 0.11) * 0.08;
-    const d = 3.5;
+    if (group) hero = { ...group, yaw: hero.yaw };
+    const a = hero.yaw + Math.PI + (group ? 0.18 : 0.42) + Math.sin(t * 0.11) * 0.08;
+    // Schmal heißt: neben dem Menü ist kein Platz (gleiche Grenze wie in style.css)
+    const narrow = innerWidth <= 640 || (innerWidth <= 900 && innerHeight > innerWidth);
+    const free = narrow ? innerWidth / (innerHeight * 0.38) : (innerWidth - 500) / innerHeight;
+    const d = group ? (3.5 + group.count * 0.75) * clamp(1.4 / free, 1.1, 1.75) * (narrow ? 1.9 : 1) : 3.5;
     cam.x = hero.x + Math.sin(a) * d;
     cam.z = hero.z + Math.cos(a) * d;
     cam.y = hero.y + 1.42 + Math.sin(t * 0.17) * 0.04;
     // Figur in die Mitte der Fläche rücken, die das 500 Pixel breite Menü frei lässt
     cam.fov = innerWidth > 900 ? 44 : innerWidth > 640 ? 50 : 60;
-    const shift = innerWidth > 640 ? Math.atan(Math.tan((cam.fov * DEG) / 2) * (500 / innerHeight)) : 0;
+    const shift = innerWidth > 640 && !(group && narrow) ? Math.atan(Math.tan((cam.fov * DEG) / 2) * (500 / innerHeight)) : 0;
     cam.yaw = a + shift;
-    cam.pitch = -0.045;
+    // Auf schmalen Bildschirmen steht die Gruppe im oberen Teil über dem Menü
+    cam.pitch = -0.045 - (group && narrow ? Math.atan(Math.tan((cam.fov * DEG) / 2) * 0.6) : 0);
     cam.roll = 0;
     cam.firstPerson = false;
     cam.scoped = false;

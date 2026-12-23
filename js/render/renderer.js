@@ -163,6 +163,7 @@ export class View {
     this.loot.reset(match);
     this.effects.reset();
     this.buildings.resetGlass();
+    for (const g of match.world.glass) if (g.broken) this.buildings.breakGlass(g.id);
     this.vegetation.last.set(1e9, 0, 0);
     this._bind(match);
   }
@@ -188,6 +189,7 @@ export class View {
         fx.eject(at.clone().addScaledVector(dir, mine ? -0.22 : -0.5).addScaledVector(right, 0.03), right, new THREE.Vector3(0, 1, 0), e.kind);
       }
     });
+    ev.on('roster', () => ch.reset(match));
     for (const t of ['punch', 'hit', 'kill']) ev.on(t, (e) => ch.onEvent(t, e));
     for (const t of ['punch', 'jump', 'land', 'throw', 'hit']) ev.on(t, (e) => { if (own(e)) vm.onEvent(t, e); });
     ev.on('hit', (e) => fx.bodyHit(e));
@@ -254,7 +256,7 @@ export class View {
       this._grenades(alpha);
     }
     const a = cam.subject;
-    this.showViewmodel = !!(cam.firstPerson && a && a.alive && a.mode === 'ground' && !a.swimming && !cam.scoped);
+    this.showViewmodel = !!(cam.firstPerson && a && a.alive && a.mode === 'ground' && !a.swimming && !a.reviving && !cam.scoped);
     if (this.showViewmodel) {
       this.sunT = (this.sunT || 0) - dt;
       if (this.sunT <= 0) {

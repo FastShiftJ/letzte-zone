@@ -90,12 +90,13 @@ export class Animator {
     else if (a.mode === 'chute') state = 'chute';
     else if (a.mode === 'vehicle') state = 'seat';
     else if (a.swimming) state = 'swim';
+    else if (a.downed) state = 'downed';
     else if (a.stance === 2) state = 'prone';
     else if (a.emote) state = 'emote';
     if (state !== this.state) {
       this.from.copy(this.pose);
       this.fade = this.state === '' ? 1 : 0;
-      this.fadeTime = { dead: 0.16, prone: 0.38, fall: 0.5, chute: 0.4 }[state] || (this.state === 'prone' ? 0.38 : 0.2);
+      this.fadeTime = { dead: 0.16, prone: 0.38, downed: 0.45, fall: 0.5, chute: 0.4 }[state] || (this.state === 'prone' ? 0.38 : 0.2);
       this.state = state;
       this.stateT = 0;
     }
@@ -265,6 +266,16 @@ export class Animator {
     if (gun) this._hold(p, a, pitch, gun, eye);
     else this._freeArms(p, a, lerp(0.35, 1, run) * mv, eye.y - 0.2, pitch);
     this._useArms(p, a, eye);
+    if (a.reviving) {
+      // Aufhelfen: beide Hände arbeiten vor den Knien
+      const w = Math.sin(this.t * 5) * 0.05;
+      p.v.handR.set(0.13, 0.42 + w, -0.42);
+      p.v.handL.set(-0.13, 0.42 - w, -0.4);
+      p.v.elbowR.set(1, 0.1, 0.4);
+      p.v.elbowL.set(-1, 0.1, 0.4);
+      euler(p.q.handR, 1.0, 0, 0);
+      euler(p.q.handL, 1.0, 0, 0);
+    }
   }
 
   /** Augenposition aus Hüfte und Rumpfneigung. */
@@ -305,6 +316,31 @@ export class Animator {
     }
     p.v.elbowR.set(1, -0.5, 0.1);
     p.v.elbowL.set(-1, -0.5, 0.1);
+  }
+
+  /** Am Boden: auf dem Rücken, auf die Ellbogen gestützt, mit den Fersen schiebend. */
+  _downed(p, a, pitch, gun, foot, dt) {
+    const back = this.dir.z > 0 ? -1 : 1;
+    this.phase += dt * this.speed * 5 * back;
+    const mv = clamp(this.speed / 0.7, 0, 1), sw = Math.sin(this.phase);
+    const breath = Math.sin(this.t * 2.6) * 0.008;
+    p.v.hips.set(sw * 0.03 * mv, 0.125 + Math.abs(sw) * 0.025 * mv, 0.02);
+    euler(p.q.hips, 1.22, sw * 0.1 * mv, 0);
+    euler(p.q.chest, 0.92 + breath * 2, -sw * 0.14 * mv, sw * 0.05 * mv);
+    euler(p.q.head, 0.2 + clamp(pitch, -0.6, 0.6) * 0.4, -sw * 0.08 * mv, 0);
+    for (const [s, f, k, h, e] of [[1, 'footR', 'kneeR', 'handR', 'elbowR'], [-1, 'footL', 'kneeL', 'handL', 'elbowL']]) {
+      const c = (0.5 + 0.5 * s * sw) * mv;
+      const rest = s > 0 ? 0.3 : 0.06;                       // ein Bein angewinkelt, eines lang
+      const bend = lerp(rest, c * 0.42, mv);
+      const lift = Math.max(0, s * Math.cos(this.phase)) * 0.05 * mv;
+      p.v[f].set(s * 0.15, 0.09 + lift, -0.78 + bend);
+      euler(p.q[f], lerp(0.95, 0.2, bend / 0.42), -s * 0.15, 0);
+      p.v[k].set(s * 0.25, 1, -0.1);
+      // Unterarme liegen neben dem Körper und ziehen im Wechsel mit
+      p.v[h].set(s * 0.36, 0.06 + lift, 0.3 - s * sw * 0.11 * mv);
+      euler(p.q[h], 1.45, s * -0.25, 0);
+      p.v[e].set(s * 0.5, -0.5, 1);
+    }
   }
 
   _fall(p, a, pitch) {

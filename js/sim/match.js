@@ -1,10 +1,10 @@
-// Match: autoritative Spiellogik mit fester Schrittweite. Nimmt Befehle und Aktionen entgegen,
-// verschickt Ereignisse und kann Zustandsabbilder für eine Netzwerkanbindung erzeugen.
-import { BOT_NAMES, DIFFICULTY, EMOTES, ITEMS, OUTFIT_COLORS, TEAM_MODES, WEAPONS } from '../config.js';
+// Match: maßgebliche Spiellogik mit fester Schrittweite. Nimmt Befehle und Aktionen entgegen und
+// verschickt Ereignisse. Für den Mehrspieler zapft js/net/hostSession.js diese Ereignisse an.
+import { BOT_NAMES, DIFFICULTY, EMOTES, ITEMS, OUTFIT_COLORS, PLAYER, TEAM_MODES, WEAPONS } from '../config.js';
 import { Emitter } from '../core/emitter.js';
 import { createRng, dist2 } from '../core/math.js';
-import { Actor, resetActorIds } from './actor.js';
-import { Bot } from './ai/bot.js';
+import { Actor, emptyCommand, resetActorIds } from './actor.js';
+import { Bot, STATE } from './ai/bot.js';
 import { Bus } from './bus.js';
 import { Combat, startUse } from './combat.js';
 import { isAmmo, itemInfo } from './inventory.js';
@@ -18,8 +18,9 @@ const PING_HIT = makeHit();
 
 export class Match {
   /**
-   * options: { mode, difficulty, players, playerName, color, seed, humans }
-   * humans = 0 erlaubt reine Bot-Partien (Tests, Vorführmodus).
+   * options: { mode, difficulty, players, playerName, color, seed, humans, people }
+   * humans = 0 erlaubt reine Bot-Partien (Tests, Vorführmodus). Im Mehrspieler nennt people alle Menschen
+   * als [{ name, color }]; Person k steuert actors[k], Teams füllen sich also der Reihe nach.
    */
   constructor(world, options) {
     this.world = world;
@@ -44,13 +45,17 @@ export class Match {
     this.zone = new Zone(this);
     this.loot = new Loot(this);
     this.vehicles = new Vehicles(this);
-    this.loot.populate();
-    this.vehicles.populate();
+    // Mitspieler im Mehrspieler übernehmen Beute und Fahrzeuge vom Gastgeber
+    if (!options.snap) {
+      this.loot.populate();
+      this.vehicles.populate();
+    }
     this._populate();
   }
 
   _populate() {
     const { mode, players, difficulty, playerName, color, humans = 1 } = this.options;
+    const people = this.options.people || Array.from({ length: humans }, () => ({ name: playerName, color }));
     const size = TEAM_MODES[mode].size;
     const teamCount = Math.ceil(players / size);
     const names = BOT_NAMES.slice().sort(() => this.rng() - 0.5);
@@ -60,12 +65,13 @@ export class Match {
       const team = { id: t, members: [], placement: 0 };
       this.teams.push(team);
       for (let i = 0; i < size && this.actors.length < players; i++) {
-        const human = t === 0 && i < humans;
+        const human = people[this.actors.length];
         const a = new Actor({
-          name: human ? playerName : names[this.actors.length % names.length],
+          name: human ? human.name : names[this.actors.length % names.length],
           team: t,
           isBot: !human,
-          color: human || (t === 0 && size > 1) ? color : this.rng.pick(OUTFIT_COLORS).hex,
+          // Bots im Team eines Menschen tragen dessen Farbe
+          color: (human || people[t * size])?.color ?? this.rng.pick(OUTFIT_COLORS).hex,
         });
         a.yaw = a.pyaw = this.bus.yaw;
         this.actors.push(a);
@@ -119,9 +125,22 @@ export class Match {
     this.vehicles.push(a);
   }
 
+  /** Mitspieler am Boden in Griffweite. */
+  _patientNear(a) {
+    let best = null, d = PLAYER.downed.reach;
+    for (const m of this.teams[a.team].members) {
+      if (!m.alive || !m.downed || m.helper || Math.abs(m.y - a.y) > 1.6) continue;
+      const q = dist2(m.x, m.z, a.x, a.z);
+      if (q < d) { d = q; best = m; }
+    }
+    return best;
+  }
+
   /** Bestes Interaktionsziel in Reichweite und Blickrichtung. */
   findInteraction(a) {
-    if (a.mode !== 'ground') return null;
+    if (a.mode !== 'ground' || a.downed || a.reviving) return null;
+    const hurt = this._patientNear(a);
+    if (hurt) return { type: 'revive', id: hurt.id, actor: hurt, x: hurt.x, y: hurt.y, z: hurt.z };
     const fx = -Math.sin(a.yaw) * Math.cos(a.pitch), fy = Math.sin(a.pitch), fz = -Math.cos(a.yaw) * Math.cos(a.pitch);
     const ey = a.eyeY();
     let best = null, score = Infinity;
@@ -149,7 +168,7 @@ export class Match {
 
   /** Führt eine Aktion aus und liefert true bei Erfolg. Alle Regeln werden hier geprüft. */
   act(a, action) {
-    if (!a.alive) return false;
+    if (!a.alive || (a.downed && action.type !== 'ping')) return false;
     const inv = a.inv;
     switch (action.type) {
       case 'interact': {
@@ -157,21 +176,14 @@ export class Match {
         if (!t) return false;
         if (t.type === 'loot') return this.act(a, { type: 'pickup', id: t.id });
         if (t.type === 'chest') return this.act(a, { type: 'open', id: t.id });
+        if (t.type === 'revive') return this.act(a, { type: 'revive', id: t.id });
         return this.act(a, { type: 'vehicle', id: t.id });
       }
       case 'pickup': {
         const e = this.loot.items.get(action.id);
         if (!e || a.mode !== 'ground' || dist2(a.x, a.z, e.x, e.z) > 3.4 || Math.abs(a.y - e.y) > 2.2) return false;
-        const res = inv.pickup(e.item);
-        if (!res.taken) {
-          this.events.emit('full', { actor: a });
-          return false;
-        }
+        if (!this.stow(a, e.item, e.x, e.y, e.z)) return false;
         this.loot.remove(e.id);
-        if (res.dropped.length) this.loot.scatter(res.dropped, e.x, e.y, e.z, 0.4);
-        if (res.slot !== undefined && inv.active === 4) { inv.active = res.slot; a.switchT = 0.4; }
-        if (res.slot !== undefined && res.slot === inv.active) { a.reloadT = 0; a.shotIndex = 0; }
-        this.events.emit('pickup', { actor: a, item: e.item });
         return true;
       }
       case 'open': {
@@ -180,6 +192,18 @@ export class Match {
         this.loot.openChest(c);
         this.events.emit('chest', { actor: a, chest: c });
         this.noise(c.x, c.y, c.z, 22, a, 'chest');
+        return true;
+      }
+      case 'revive': {
+        const m = this.actors[action.id - 1];
+        if (!m?.alive || !m.downed || m.helper || m.team !== a.team || a.mode !== 'ground' || a.reviving) return false;
+        if (dist2(a.x, a.z, m.x, m.z) > PLAYER.downed.reach + 0.4 || Math.abs(a.y - m.y) > 1.8) return false;
+        a.reviving = { target: m, t: 0 };
+        a.use = null;
+        a.reloadT = 0;
+        a.emote = null;
+        m.helper = a;
+        this.events.emit('reviveStart', { actor: a, target: m });
         return true;
       }
       case 'drop': {
@@ -260,6 +284,21 @@ export class Match {
     }
   }
 
+  /** Legt einen Fund ins Inventar; Verdrängtes fällt an der Fundstelle zu Boden. */
+  stow(a, item, x, y, z) {
+    const { inv } = a;
+    const res = inv.pickup(item);
+    if (!res.taken) {
+      this.events.emit('full', { actor: a });
+      return false;
+    }
+    if (res.dropped.length) this.loot.scatter(res.dropped, x, y, z, 0.4);
+    if (res.slot !== undefined && inv.active === 4) { inv.active = res.slot; a.switchT = 0.4; }
+    if (res.slot !== undefined && res.slot === inv.active) { a.reloadT = 0; a.shotIndex = 0; }
+    this.events.emit('pickup', { actor: a, item });
+    return true;
+  }
+
   _ping(a, x, y, z, kind) {
     const p = { x, y, z, kind, t: this.time, by: a };
     this.pings.set(a.team, p);
@@ -280,6 +319,8 @@ export class Match {
     if (!a.alive || amount <= 0 || this.phase === 'end') return;
     const src = info.source;
     if (src && src !== a && src.team === a.team) return;
+    // Kurzer Schutz, damit dieselbe Salve nicht gleich das Ende bedeutet
+    if (a.downed && this.time - a.downT < 1 && info.kind !== 'zone') return;
     // Bots untereinander kämpfen zäher, damit das Feld nicht schon in der ersten Minute zerfällt
     if (src && src.isBot && src !== a) amount *= a.isBot ? 0.36 : DIFFICULTY[this.options.difficulty].damage;
     let armor = false;
@@ -322,17 +363,84 @@ export class Match {
       if (a.brain) a.brain.hurt(src, src.x, src.z);
     }
     this.events.emit('hit', { target: a, source: src, amount: total, info, shield: hadShield, shieldBroken: hadShield && a.shield <= 0, armor, fatal: a.hp <= 0 });
-    if (a.hp <= 0) this._eliminate(a, info);
+    if (a.hp > 0) return;
+    if (this._savable(a)) this._knock(a, info);
+    else this._eliminate(a, info);
+  }
+
+  // ---------------------------------------------------------------- Am Boden und Wiederbeleben
+
+  /** Steht noch jemand aus dem Team, der helfen könnte? */
+  _savable(a) {
+    return !a.downed && !a.swimming && (a.mode === 'ground' || a.mode === 'vehicle')
+      && this.teams[a.team].members.some((m) => m !== a && m.alive && !m.downed);
+  }
+
+  /** Wer hat diese Figur ausgeschaltet? Bei Zone oder Sturz zählt der letzte Angreifer der vergangenen Sekunden. */
+  _culprit(a, info) {
+    if (info.source && info.source !== a) return info.source;
+    return a.lastHurtBy && this.time - a.lastHurtT < 12 ? a.lastHurtBy : null;
+  }
+
+  _knock(a, info) {
+    this._stopRevive(a);
+    Object.assign(a, { downed: true, downs: a.downs + 1, downT: this.time, downBy: this._culprit(a, info), downInfo: info, helper: null });
+    Object.assign(a, { hp: 100, shield: 0, boost: 0, stance: 2, use: null, emote: null, reloadT: 0, throwT: 0, ads: 0, sprinting: false });
+    if (a.mode === 'vehicle') this.vehicles.exit(a);
+    this.events.emit('down', { target: a, killer: a.downBy, info });
+  }
+
+  /** Wer am Boden liegt, verliert langsam Leben, solange niemand hilft. */
+  _bleed(a, dt) {
+    const h = a.helper;
+    if (h && h.alive && !h.downed && h.reviving?.target === a && dist2(h.x, h.z, a.x, a.z) < 4.5) return;
+    a.helper = null;
+    const { bleed } = PLAYER.downed;
+    a.hp -= (100 / bleed[Math.min(a.downs, bleed.length) - 1]) * (a.swimming ? 6 : 1) * dt;
+    if (a.hp <= 0) this._eliminate(a, a.downInfo);
+  }
+
+  /** Fortschritt beim Aufhelfen; Laufen, Schießen oder zu viel Abstand brechen ab. */
+  _stepRevive(a, cmd, dt) {
+    const r = a.reviving, m = r.target;
+    const moved = r.t > 0.3 && Math.hypot(cmd.fwd, cmd.right) > 0.35;
+    if (!m.alive || !m.downed || moved || cmd.fire || cmd.jump || a.mode !== 'ground' || dist2(a.x, a.z, m.x, m.z) > 3.2) {
+      this._stopRevive(a);
+      return;
+    }
+    r.t += dt;
+    if (r.t < PLAYER.downed.revive) return;
+    a.reviving = null;
+    this.revive(a, m);
+  }
+
+  _stopRevive(a) {
+    const m = a.reviving?.target;
+    if (!m) return;
+    a.reviving = null;
+    if (m.helper === a) m.helper = null;
+    this.events.emit('reviveStop', { actor: a, target: m });
+  }
+
+  revive(a, m) {
+    if (!m.alive || !m.downed) return;
+    Object.assign(m, { downed: false, helper: null, hp: PLAYER.downed.hp, stance: 1 });
+    this.events.emit('revived', { actor: a, target: m });
   }
 
   _eliminate(a, info) {
+    let killer = this._culprit(a, info);
+    if (a.downed && a.downBy) {
+      // Der Abschuss gehört, wer die Figur zu Boden gebracht hat
+      killer = a.downBy;
+      if (info.source !== killer) info = a.downInfo;
+    }
+    this._stopRevive(a);
     a.hp = 0;
     a.alive = false;
+    a.downed = false;
     a.deathT = this.time;
     a.stats.time = this.time;
-    // Bei Zonen- oder Sturztod zählt der letzte Angreifer der vergangenen Sekunden
-    let killer = info.source && info.source !== a ? info.source : null;
-    if (!killer && a.lastHurtBy && this.time - a.lastHurtT < 12) killer = a.lastHurtBy;
     a.killedBy = killer;
     a.killInfo = info;
     if (killer) {
@@ -351,6 +459,11 @@ export class Match {
       for (const m of team.members) m.placement = team.placement;
     }
     this.events.emit('kill', { target: a, killer, info, alive: this.aliveCount });
+    // Steht niemand mehr, kann auch niemand mehr helfen
+    if (!team.members.some((m) => m.alive && !m.downed)) {
+      const last = team.members.find((m) => m.alive);
+      if (last) this._eliminate(last, last.downInfo);
+    }
     this._checkEnd();
   }
 
@@ -378,6 +491,39 @@ export class Match {
 
   // ---------------------------------------------------------------- Simulationsschritt
 
+  /** Übergibt die Figur eines Bots an einen Menschen. */
+  adopt(a, name, color) {
+    a.isBot = false;
+    a.brain = null;
+    a.name = name;
+    a.color = color;
+    a.cmd = emptyCommand();
+    this.humans.push(a);
+    this.events.emit('roster', { actor: a, name, color, isBot: false });
+  }
+
+  /** Ein Bot übernimmt die Figur eines Menschen, der die Partie verlässt. */
+  release(a) {
+    this.humans = this.humans.filter((h) => h !== a);
+    a.isBot = true;
+    a.remote = null;
+    a.cmd = emptyCommand();
+    a.cmd.yaw = a.yaw;
+    a.brain = new Bot(this, a, this.options.difficulty);
+    if (a.mode === 'ground' || a.mode === 'vehicle') a.brain.state = STATE.PATROL;
+    this.events.emit('roster', { actor: a, name: a.name, color: a.color, isBot: true });
+  }
+
+  /** Wirkung eines Heilgegenstands. */
+  heal(a, kind) {
+    const it = ITEMS[kind];
+    const before = a.hp + a.shield;
+    if (it.hp) a.hp = Math.max(a.hp, Math.min(it.hpMax, a.hp + it.hp));
+    if (it.shield) a.shield = Math.max(a.shield, Math.min(it.shieldMax, a.shield + it.shield));
+    if (it.boost) a.boost = it.boost;
+    a.stats.healed += a.hp + a.shield - before;
+  }
+
   _ride() {
     for (const a of this.actors) {
       if (a.mode !== 'bus') continue;
@@ -399,7 +545,12 @@ export class Match {
     for (const a of this.actors) {
       if (!a.alive) continue;
       if (a.brain) a.brain.think(dt);
-      this._stepActor(a, dt);
+      // Figuren entfernter Spieler folgen deren gemeldetem Zustand; Lebensenergie bleibt Sache des Gastgebers
+      if (a.remote) {
+        a.remote.drive(a, dt);
+        this._recover(a, dt);
+      } else this._stepActor(a, dt);
+      if (a.downed && a.alive) this._bleed(a, dt);
     }
     this.vehicles.step(dt);
     this.combat.step(dt);
@@ -426,7 +577,11 @@ export class Match {
     }
     if (a.mode === 'vehicle') a.sprinting = false;
     else stepGround(this, a, cmd, dt);
-    if (!a.alive) return;
+    if (!a.alive || a.downed) { cmd.slot = -1; return; }
+    if (a.reviving) {
+      this._stepRevive(a, cmd, dt);
+      if (a.reviving) { cmd.slot = -1; return; }
+    }
     this.combat.stepActor(a, cmd, dt);
     cmd.slot = -1;
 
@@ -434,16 +589,20 @@ export class Match {
       a.emoteT -= dt;
       if (a.emoteT <= 0 || a.speedH() > 0.8 || cmd.fire) a.emote = null;
     }
-    if (a.boost > 0) {
-      a.boost -= dt;
-      a.hp = Math.min(100, a.hp + 1.3 * dt);
-    }
+    this._recover(a, dt);
     // Munition im Vorbeigehen einsammeln (nur Menschen, Bots planen das bewusst)
     if (!a.isBot && a.mode === 'ground') {
       this.loot.near(a.x, a.y, a.z, 1.1, (e) => {
         if (isAmmo(e.item.kind) && a.inv.weapons.some(Boolean) && a.inv.count(e.item.kind) < itemInfo(e.item.kind).stack * 3 && a.inv.hasRoom(e.item) && !e.noAuto) this.act(a, { type: 'pickup', id: e.id });
       });
     }
+  }
+
+  /** Allmähliche Erholung durch den Energy-Drink. */
+  _recover(a, dt) {
+    if (a.boost <= 0) return;
+    a.boost -= dt;
+    a.hp = Math.min(100, a.hp + 1.3 * dt);
   }
 
   _leaveBus(a) {
@@ -478,21 +637,5 @@ export class Match {
       }
     }
     this.noises.length = 0;
-  }
-
-  // ---------------------------------------------------------------- Netzwerk-Vorbereitung
-
-  /** Kompaktes Zustandsabbild: genau die Daten, die ein Server an Clients verteilen würde. */
-  snapshot() {
-    const r = (v, k = 100) => Math.round(v * k) / k;
-    return {
-      t: r(this.time, 1000),
-      phase: this.phase,
-      bus: this.bus.active ? [r(this.bus.x), r(this.bus.z)] : null,
-      zone: { x: r(this.zone.x), z: r(this.zone.z), r: r(this.zone.r), next: this.zone.next, phase: this.zone.phase, shrinking: this.zone.shrinking, remaining: r(this.zone.remaining) },
-      actors: this.actors.map((a) => [a.id, a.mode, r(a.x), r(a.y), r(a.z), r(a.yaw, 1000), r(a.pitch, 1000), a.stance, Math.ceil(a.hp), Math.ceil(a.shield), a.inv.active, a.inv.activeGun()?.kind || null]),
-      vehicles: this.vehicles.list.map((v) => [v.id, r(v.x), r(v.y), r(v.z), r(v.yaw, 1000), Math.ceil(v.hp), v.seats.map((s) => (s ? s.id : 0))]),
-      loot: this.loot.version,
-    };
   }
 }

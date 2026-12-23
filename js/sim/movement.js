@@ -83,6 +83,8 @@ function impact(match, a, speed, collider) {
 export function stepGround(match, a, cmd, dt) {
   const { world } = match;
   const grid = world.grid;
+  if (a.downed) cmd = { ...cmd, sprint: false, jump: false, stance: 2 };
+  else if (a.reviving) cmd = { ...cmd, sprint: false, jump: false, stance: 1 };
 
   // Haltung wechseln, sofern über dem Kopf Platz ist
   if (cmd.stance !== a.stance && a.grounded) {
@@ -101,6 +103,7 @@ export function stepGround(match, a, cmd, dt) {
   a.sprinting = cmd.sprint && cmd.fwd > 0.3 && a.stance === 0 && !a.use && a.ads < 0.3 && !a.swimming && !(cmd.fire && a.inv.active < 2);
   if (a.sprinting) max = S.sprint;
   if (a.swimming) max = S.swim;
+  if (a.downed) max = PLAYER.downed.speed;
   max *= gun.weight * (1 - a.ads * 0.42) * (a.use ? 0.55 : 1) * (a.boost > 0 ? 1.1 : 1);
   if (terrain < -0.35 && !a.swimming && a.y < 0.1) max *= 0.72;
 
@@ -178,17 +181,18 @@ export function stepGround(match, a, cmd, dt) {
     } else a.grounded = false;
   }
 
-  // Schritte: Ereignis für Audio und Bot-Gehör
-  const v = a.speedH();
-  if ((a.grounded || a.swimming) && v > 0.6) {
-    a.stepDist += v * dt;
-    const stride = a.swimming ? 1.7 : a.sprinting ? 2.3 : a.stance === 1 ? 1.25 : a.stance === 2 ? 1.1 : 1.65;
-    if (a.stepDist > stride) {
-      a.stepDist = 0;
-      const loud = a.sprinting ? 1 : a.stance === 0 ? 0.6 : 0.2;
-      match.events.emit('step', { actor: a, surface: a.surface, loud });
-      match.noise(a.x, a.y, a.z, 6 + 26 * loud * loud, a, 'step');
-    }
-  }
+  footsteps(match, a, dt);
 }
 
+/** Schritte: Ereignis für Audio und Bot-Gehör. */
+export function footsteps(match, a, dt) {
+  const v = a.speedH();
+  if (!(a.grounded || a.swimming) || v <= 0.6) return;
+  a.stepDist += v * dt;
+  const stride = a.swimming ? 1.7 : a.sprinting ? 2.3 : a.stance === 1 ? 1.25 : a.stance === 2 ? 1.1 : 1.65;
+  if (a.stepDist <= stride) return;
+  a.stepDist = 0;
+  const loud = a.sprinting ? 1 : a.stance === 0 ? 0.6 : 0.2;
+  match.events.emit('step', { actor: a, surface: a.surface, loud });
+  match.noise(a.x, a.y, a.z, 6 + 26 * loud * loud, a, 'step');
+}

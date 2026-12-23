@@ -6,7 +6,7 @@ import { gunStats, isAmmo, isGun, itemInfo, itemRarity, SLOT } from '../inventor
 
 export const STATE = {
   DROP: 'Absprung', PATROL: 'Patrouille', LOOT: 'Plündern', SEARCH: 'Suchen', ATTACK: 'Angriff',
-  FLEE: 'Flucht', HEAL: 'Heilen', ZONE: 'Zone', FOLLOW: 'Folgen', RIDE: 'Zum Auto', DRIVE: 'Fahren',
+  FLEE: 'Flucht', HEAL: 'Heilen', ZONE: 'Zone', FOLLOW: 'Folgen', RIDE: 'Zum Auto', DRIVE: 'Fahren', RESCUE: 'Aufhelfen',
 };
 
 const SIGHT = 118;
@@ -55,6 +55,8 @@ export class Bot {
     this.holdT = 0;
     this.crouch = 0;
     this.sideT = 0;
+    this.patient = null;           // Mitspieler am Boden, um den sich dieser Bot kümmert
+    this.ruthless = match.rng.chance(0.3); // schießt auch auf Gegner, die schon am Boden liegen
     this.drop = this._chooseDrop();
   }
 
@@ -142,8 +144,9 @@ export class Bot {
     const eye = a.eyeY();
     let best = null, bestScore = Infinity;
     for (const o of match.actors) {
-      if (!o.alive || o.team === a.team || o.mode === 'bus') continue;
+      if (!o.alive || o.team === a.team || o.mode === 'bus' || (o.downed && !this.ruthless)) continue;
       const d = dist3(a, o);
+      if (o.downed && d > 25) continue;
       let range = SIGHT * this.d.sight * (o.stance === 2 ? 0.45 : o.stance === 1 ? 0.75 : 1) * (match.nightFactor < 0.35 ? 0.7 : 1);
       if (o.sinceShot < 1.2) range += 90;
       const w = a.inv.activeGun();
@@ -166,7 +169,7 @@ export class Bot {
       const lvl = Math.min(1.2, cur + dt * speed);
       this.aware.set(o.id, lvl);
       if (lvl < 1) continue;
-      const score = d * (known ? 0.7 : 1) * (a.lastHurtBy === o && match.time - a.lastHurtT < 4 ? 0.5 : 1) * (o.isBot ? 1 : 1.05);
+      const score = d * (known ? 0.7 : 1) * (a.lastHurtBy === o && match.time - a.lastHurtT < 4 ? 0.5 : 1) * (o.isBot ? 1 : 1.05) * (o.downed ? 4 : 1);
       // In der Anfangsphase zählt Ausrüstung mehr als ein ferner Gegner
       if (d > 45 && match.time < 75 && a.lastHurtBy !== o) continue;
       // Bots lassen einander zunächst in Ruhe, jeder unterschiedlich lange; Menschen gegenüber gilt das nicht
@@ -183,7 +186,7 @@ export class Bot {
       this.target = { actor: best, x: best.x, y: best.y, z: best.z, seen: match.time, visible: true, since };
     } else if (this.target) {
       this.target.visible = false;
-      if (!this.target.actor.alive || match.time - this.target.seen > 14) this.target = null;
+      if (!this.target.actor.alive || this.target.actor.downed || match.time - this.target.seen > 14) this.target = null;
     }
     if (this.sound && match.time - this.sound.t > 9) this.sound = null;
   }
@@ -224,7 +227,11 @@ export class Bot {
     const t = this.target;
     const now = match.time;
 
-    if (a.mode === 'vehicle') { this._set(STATE.DRIVE); return; }
+    if (a.mode === 'vehicle') {
+      if (a.vehicle.seats.every((s) => !s || s.isBot) && this._findPatient(70)) this._leaveCar(20);
+      else this._set(STATE.DRIVE);
+      return;
+    }
 
     // Gefährdung durch die Zone: rechtzeitig loslaufen
     const dNext = dist2(a.x, a.z, zone.next.x, zone.next.z) - zone.next.r * 0.85;
@@ -246,6 +253,9 @@ export class Bot {
       return;
     }
     if (this.state === STATE.FLEE && this.stateT < 5 && t) return;
+    // Wem aus dem Team es schlecht geht, der hat Vorrang vor allem außer einem sichtbaren Gegner
+    this.patient = this._findPatient(160);
+    if (this.patient) { this._set(STATE.RESCUE); return; }
     if (a.use) return;
 
     const lead = match.leaderOf(a);
@@ -285,6 +295,34 @@ export class Bot {
     }
     if (this._findLoot(guns.length ? 38 : 75, follows ? lead : null)) { this._set(STATE.LOOT); return; }
     this._set(follows ? STATE.FOLLOW : STATE.PATROL);
+  }
+
+  /** Mitspieler am Boden, für den dieser Bot der nächste freie Helfer ist. */
+  _findPatient(radius) {
+    const { a, match } = this;
+    const { members } = match.teams[a.team];
+    let best = null, d = radius;
+    for (const m of members) {
+      if (m === a || !m.alive || !m.downed || (m.helper && m.helper !== a) || (this.blocked.get('mate' + m.id) || 0) > match.time) continue;
+      const q = dist2(m.x, m.z, a.x, a.z);
+      const nearer = members.some((o) => o !== a && o.brain && o.alive && !o.downed && o.brain.patient === m && dist2(o.x, o.z, m.x, m.z) < q);
+      if (q < d && !nearer) { d = q; best = m; }
+    }
+    return best;
+  }
+
+  /** Am Boden: zum nächsten stehenden Mitspieler kriechen. */
+  _crawl(cmd, dt) {
+    const { a, match } = this;
+    let to = null, d = 60;
+    for (const m of match.teams[a.team].members) {
+      const q = dist2(m.x, m.z, a.x, a.z);
+      if (m !== a && m.alive && !m.downed && q < d) { d = q; to = m; }
+    }
+    cmd.stance = 2;
+    if (!to || d < 1.6 || a.helper) return;
+    this._turn(cmd, Math.atan2(-(to.x - a.x), -(to.z - a.z)), 0, 3, dt);
+    cmd.fwd = 1;
   }
 
   /** Bewertet einen Bodenfund nach aktuellem Bedarf (0 = uninteressant). */
@@ -587,6 +625,8 @@ export class Bot {
     cmd.slot = -1;
     if (a.mode === 'bus' || a.mode === 'fall' || a.mode === 'chute') { this._air(cmd); return; }
 
+    if (a.downed) { this._crawl(cmd, dt); return; }
+
     this.stateT += dt;
     this.senseT -= dt;
     if (this.senseT <= 0) { this.senseT = 0.2; this._sense(0.2); }
@@ -704,6 +744,20 @@ export class Bot {
           this._apply(cmd, dir, false);
           return;
         }
+        break;
+      }
+      case STATE.RESCUE: {
+        const m = this.patient;
+        if (!m || !m.alive || !m.downed) { this.patient = null; this._set(STATE.PATROL); this.thinkT = 0; break; }
+        const d = dist2(a.x, a.z, m.x, m.z);
+        look = Math.atan2(-(m.x - a.x), -(m.z - a.z));
+        if (a.reviving) { this._turn(cmd, look, -0.6, 6, dt); return; }
+        if (d < 1.9 && match.act(a, { type: 'revive', id: m.id })) return;
+        if (this.stateT > 40) { this.blocked.set('mate' + m.id, now + 20); this.patient = null; this._set(STATE.PATROL); break; }
+        this._goTo(m.x, m.z, 1.5);
+        dir = this._steer(dt, cmd);
+        sprint = d > 6;
+        if (sprint) look = null;
         break;
       }
       case STATE.RIDE: {

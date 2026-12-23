@@ -15,6 +15,7 @@ export class Loot {
     this.chests = [];
     this.nextId = 1;
     this.version = 0;                      // erhöht sich bei jeder Änderung (Darstellung)
+    this.log = null;                       // Liste aller Änderungen für den Mehrspieler: ['+', Eintrag] | ['-', id]
   }
 
   populate() {
@@ -34,11 +35,14 @@ export class Loot {
     const e = { id, item, x, y, z, rot: this.match.rng() * Math.PI * 2 };
     this.items.set(id, e);
     this.version++;
+    this.log?.push(['+', e]);
     return e;
   }
 
   remove(id) {
-    if (this.items.delete(id)) this.version++;
+    if (!this.items.delete(id)) return;
+    this.version++;
+    this.log?.push(['-', id]);
   }
 
   _cluster(x, y, z) {

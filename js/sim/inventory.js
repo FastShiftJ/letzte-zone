@@ -116,7 +116,8 @@ export class Inventory {
     if (info.type === 'vest' || info.type === 'helmet' || info.type === 'backpack') {
       const cur = this[info.type];
       if (cur) dropped.push(cur);
-      this[info.type] = { kind: item.kind, count: 1, durability: item.durability ?? info.durability };
+      // uid unterscheidet gleichartige Stücke, wenn im Mehrspieler zwei Rechner darüber Buch führen
+      this[info.type] = { kind: item.kind, count: 1, durability: item.durability ?? info.durability, uid: Math.random() };
       while (this.slots.length > this.capacity) dropped.push(this.slots.pop());
       return { taken: true, dropped };
     }
