@@ -1,10 +1,17 @@
 // Verbindung zum Vermittler mit der Schnittstelle eines WebSockets. Zuerst wird ein echter WebSocket versucht;
-// ist er gesperrt, übernehmen normale HTTP-Anfragen (Long-Polling) mit denselben Nachrichten.
+// ist er gesperrt, übernehmen normale HTTP-Anfragen mit denselben Nachrichten: Empfangen wird über eine offene
+// Dauerverbindung, gesendet in Bündeln. Hält das Netz auch die Dauerverbindung zurück, wird stattdessen abgefragt.
 const HELLO_MS = 4500;          // so lange darf die erste Nachricht des WebSockets auf sich warten lassen
 const FLUSH_MS = 40;            // Bündelung ausgehender Nachrichten bei HTTP
 const FETCH_MS = 30000;         // der Browser kann beim Laden des Spiels lange blockieren
 const MAX_FAILS = 5;
 const PING_MS = 20000;
+const WATCH_MS = 3000;          // Prüftakt der Dauerverbindung; zwei stille Takte in Folge gelten als Abriss
+const STREAM_FAILS = 2;         // so viele kurzlebige Versuche, dann wird abgefragt
+const STREAM_GOOD_MS = 15000;   // wer so lange hält, gilt als brauchbar
+const IDLE_MS = 15000;          // spätestens dann ein Lebenszeichen, auch wenn nichts zu senden ist
+
+let streamBlocked = false;      // gilt bis zum Neuladen, damit der nächste Beitritt nicht wieder wartet
 
 export class RelaySocket {
   /** role: 'host' | 'client'. base ist die Adresse der Seite. */
@@ -53,6 +60,7 @@ export class RelaySocket {
     clearTimeout(this.helloT);
     clearTimeout(this.flushT);
     clearInterval(this.pingT);
+    this.streamAbort?.abort();
     this.out.length = 0;
     this._dropWs();
     if (failed) this.onerror?.({ reason });
@@ -138,24 +146,98 @@ export class RelaySocket {
     }
     this.sid = joined.sid;
     this.sent = 0;
+    this.sentAt = performance.now();
+    this.ack = 0;                             // letzte empfangene Sendung
+    this.acked = 0;                           // letzte dem Vermittler bestätigte Sendung
+    this.streaming = !streamBlocked && typeof TextDecoder === 'function' && typeof ReadableStream === 'function';
+    this.streamFails = 0;
     this._deliver(JSON.stringify({ ev: 'hello', id: joined.id }));
-    this._poll();
+    this._receive();
   }
 
-  async _poll() {
-    let ack = 0;
+  /** Art des Empfangs, für Anzeige und Tests: 'ws', 'stream' oder 'poll'. */
+  get receiving() {
+    return this.mode === 'ws' ? 'ws' : this.streaming ? 'stream' : 'poll';
+  }
+
+  async _receive() {
     while (this.readyState === 1) {
       try {
-        const res = await this._fetch(`poll?sid=${this.sid}&a=${ack}`);
-        if (this.readyState !== 1) return;
-        if (res.err) { this._gone(); return; }
-        this.fails = 0;
-        if (res.n) ack = res.n;
-        for (const data of res.m) if (this.readyState === 1) this._deliver(data);
+        if (this.streaming) await this._stream();
+        else await this._poll();
       } catch {
+        if (this.streaming && ++this.streamFails >= STREAM_FAILS) this.streaming = !(streamBlocked = true);
         if (!(await this._retry())) return;
       }
     }
+  }
+
+  async _poll() {
+    const res = await this._fetch(`poll?sid=${this.sid}&a=${this.ack}`);
+    if (this.readyState !== 1) return;
+    this.fails = 0;
+    this._accept(res);
+  }
+
+  /** Liest eine Dauerverbindung, bis sie endet. Wirft, wenn sie nichts taugt oder abreißt. */
+  async _stream() {
+    const abort = this.streamAbort = new AbortController();
+    const start = performance.now();
+    let fresh = false, quiet = 0, got = false;
+    // Ein beim Laden blockierter Browser holt Takte und Daten nacheinander nach; erst der zweite stille Takt zählt
+    const watch = setInterval(() => {
+      quiet = fresh ? 0 : quiet + 1;
+      fresh = false;
+      if (quiet >= 2) abort.abort();
+      this._keepAlive();
+    }, WATCH_MS);
+    try {
+      const res = await fetch(`${this.url}/h/stream?sid=${this.sid}&a=${this.ack}`, { cache: 'no-store', signal: abort.signal });
+      const type = res.headers.get('Content-Type') || '';
+      if (res.ok && type.includes('json')) { this._accept(await res.json()); return; }
+      if (!res.ok || !res.body || !type.includes('event-stream')) {
+        this.streamFails = STREAM_FAILS;
+        throw new Error('keine Dauerverbindung');
+      }
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let rest = '';
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done || this.readyState !== 1) break;
+        fresh = got = true;
+        this.fails = 0;
+        const parts = (rest + decoder.decode(value, { stream: true })).split('\n\n');
+        rest = parts.pop();
+        for (const part of parts) if (part.startsWith('data: ')) this._accept(JSON.parse(part.slice(6)));
+      }
+    } finally {
+      clearInterval(watch);
+      if (performance.now() - start > STREAM_GOOD_MS) this.streamFails = 0;
+      // Kam gar nichts an, hält das Netz die Antwort zurück: gleich abfragen statt es noch einmal zu versuchen
+      if (!got && quiet >= 2) this.streamFails = STREAM_FAILS;
+      abort.abort();
+    }
+    // Kurz nach dem Öffnen schon wieder zu: nicht pausenlos neu verbinden
+    if (this.readyState === 1 && performance.now() - start < 1000) throw new Error('zu früh beendet');
+  }
+
+  /** Nimmt eine Sendung an; nach einem Abriss wiederholte werden übergangen. */
+  _accept({ err, n, m = [] }) {
+    if (this.readyState !== 1) return;
+    if (err) { this._gone(); return; }
+    if (n) {
+      if (n <= this.ack) return;
+      this.ack = n;
+    }
+    for (const data of m) if (this.readyState === 1) this._deliver(data);
+  }
+
+  /** Während der Dauerverbindung bestätigt sonst nur das Senden; in ruhigen Zeiten braucht es dafür eine eigene Anfrage. */
+  _keepAlive() {
+    if (this.readyState !== 1 || this.sending || this.out.length) return;
+    const idle = performance.now() - this.sentAt;
+    if (idle > IDLE_MS || (this.ack > this.acked && idle > WATCH_MS)) this._flush(true);
   }
 
   _schedule() {
@@ -163,15 +245,18 @@ export class RelaySocket {
     this.flushT = setTimeout(() => { this.flushT = 0; this._flush(); }, FLUSH_MS);
   }
 
-  async _flush() {
-    if (this.sending || !this.out.length || this.readyState !== 1) return;
+  async _flush(empty = false) {
+    if (this.sending || (!this.out.length && !empty) || this.readyState !== 1) return;
     this.sending = true;
     const body = JSON.stringify({ m: this.out.splice(0) });
     const n = ++this.sent;
     while (this.readyState === 1) {
       try {
-        const res = await this._fetch(`send?sid=${this.sid}&n=${n}`, { method: 'POST', body });
+        const { ack } = this;
+        const res = await this._fetch(`send?sid=${this.sid}&n=${n}&a=${ack}`, { method: 'POST', body });
         if (res.err) { this._gone(); return; }
+        this.acked = ack;
+        this.sentAt = performance.now();
         this.fails = 0;
         break;
       } catch {

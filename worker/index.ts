@@ -14,21 +14,31 @@ interface Attachment {
   id: number;
 }
 
+/** Eine nummerierte Sendung an einen HTTP-Teilnehmer. */
+interface Batch {
+  n: number;
+  m: string[];
+}
+
 /** Teilnehmer ohne WebSocket; lebt nur im Speicher. */
 interface HttpMember {
   role: Role;
   id: number;
   queue: string[];
+  /** Zeichen in der Warteschlange und in unbestätigten Sendungen. */
   size: number;
   wake: (() => void) | null;
+  /** Letzte Anfrage dieses Teilnehmers. Eine offene Dauerverbindung allein zählt nicht als Lebenszeichen. */
   seen: number;
-  /** Letzte ausgelieferte Sendung; sie wird wiederholt, falls die Antwort unterwegs verloren ging. */
-  last: { n: number; m: string[] } | null;
+  /** Ausgelieferte, noch nicht bestätigte Sendungen; sie werden nach einem Abriss wiederholt. */
+  pending: Batch[];
+  /** Nummer der letzten Sendung an diesen Teilnehmer. */
+  serial: number;
   /** Nummer der letzten angenommenen Sendung; Wiederholungen zählen nicht doppelt. */
   got: number;
   /** Wird nach dem Ausliefern der Warteschlange entfernt. */
   closing: boolean;
-  /** Laufende Nummer der Abfrage; eine neuere löst eine hängengebliebene ab. */
+  /** Laufende Nummer des Empfangs (Abfrage oder Dauerverbindung); ein neuerer löst den alten ab. */
   turn: number;
 }
 
@@ -42,6 +52,7 @@ interface Member {
 
 const MAX_CLIENTS = 3;
 const POLL_MS = 8_000;
+const BEAT_MS = 2_500;
 const SWEEP_MS = 10_000;
 const EXPIRE_MS = 60_000;
 const MAX_QUEUE_CHARS = 8_000_000;
@@ -74,7 +85,12 @@ export class Room extends DurableObject<Env> {
     }
     if (!member) return json({ err: 'gone' });
     member.seen = Date.now();
-    if (action === 'poll') return this.poll(sid, member, Number(url.searchParams.get('a') || 0));
+    // a bestätigt alle Sendungen bis zu dieser Nummer. Wer beim Abfragen nichts angibt, bestätigt alles Bisherige.
+    const ack = url.searchParams.get('a');
+    if (ack !== null) this.confirm(member, Number(ack));
+    else if (action === 'poll') this.confirm(member, Infinity);
+    if (action === 'stream') return this.stream(sid, member);
+    if (action === 'poll') return this.poll(sid, member);
     return this.receive(member, request, Number(url.searchParams.get('n') || 0));
   }
 
@@ -129,18 +145,96 @@ export class Room extends DurableObject<Env> {
     if (err) return json({ err });
     const sid = crypto.randomUUID();
     const id = this.nextId(role);
-    this.http.set(sid, { role, id, queue: [], size: 0, wake: null, seen: Date.now(), last: null, got: 0, closing: false, turn: 0 });
+    this.http.set(sid, { role, id, queue: [], size: 0, wake: null, seen: Date.now(), pending: [], serial: 0, got: 0, closing: false, turn: 0 });
     this.announce(role, id);
     if ((await this.ctx.storage.getAlarm()) === null) await this.ctx.storage.setAlarm(Date.now() + SWEEP_MS);
     return json({ sid, id });
   }
 
-  private async poll(sid: string, member: HttpMember, ack: number): Promise<Response> {
+  private confirm(member: HttpMember, ack: number): void {
+    while (member.pending.length && member.pending[0].n <= ack) {
+      for (const text of member.pending.shift()!.m) member.size -= text.length;
+    }
+  }
+
+  /** Macht aus der Warteschlange eine nummerierte Sendung. */
+  private take(member: HttpMember): Batch | null {
+    if (!member.queue.length) return null;
+    const batch = { n: ++member.serial, m: member.queue };
+    member.queue = [];
+    member.pending.push(batch);
+    return batch;
+  }
+
+  /**
+   * Dauerverbindung: Eine einzige Antwort bleibt offen und trägt alle Nachrichten im Format der Server-Sent Events.
+   * Regelmäßige Leerzeilen zeigen dem Browser, dass unterwegs nichts zurückgehalten wird.
+   */
+  private stream(sid: string, member: HttpMember): Response {
     const turn = ++member.turn;
     member.wake?.();
-    if (member.last && member.last.n !== ack) return json(member.last);
-    member.last = null;
-    if (!member.queue.length && !member.closing) {
+    if (member.closing && !member.queue.length && !member.pending.length) {
+      this.http.delete(sid);
+      return json({ err: 'gone' });
+    }
+    const encoder = new TextEncoder();
+    let beat: ReturnType<typeof setInterval> | undefined;
+    let stop = () => {};
+    const body = new ReadableStream<Uint8Array>({
+      start: (controller) => {
+        let open = true;
+        const pump = () => {
+          if (!open) return;
+          if (member.turn !== turn) {
+            stop();
+            return;
+          }
+          const batch = this.take(member);
+          if (batch) write(`data: ${JSON.stringify(batch)}\n\n`);
+          // Der Browser fragt nach dem Ende noch einmal nach und erfährt dann, dass Schluss ist
+          if (member.closing) stop();
+        };
+        stop = () => {
+          if (!open) return;
+          open = false;
+          clearInterval(beat ?? null);
+          if (member.wake === pump) member.wake = null;
+          try {
+            controller.close();
+          } catch {
+            // Gegenseite hat bereits abgebrochen
+          }
+        };
+        const write = (text: string) => {
+          try {
+            controller.enqueue(encoder.encode(text));
+          } catch {
+            stop();
+          }
+        };
+        // Etwas Füllung vorweg: Manche Zwischenstationen geben erst ab einer Mindestmenge weiter
+        write(`:${' '.repeat(2048)}\n\n`);
+        for (const batch of member.pending) write(`data: ${JSON.stringify(batch)}\n\n`);
+        beat = setInterval(() => write(':\n\n'), BEAT_MS);
+        member.wake = pump;
+        pump();
+      },
+      cancel: () => stop(),
+    });
+    return new Response(body, {
+      headers: {
+        'Content-Type': 'text/event-stream; charset=utf-8',
+        'Cache-Control': 'no-store, no-transform',
+        'Content-Encoding': 'identity',
+        'X-Accel-Buffering': 'no',
+      },
+    });
+  }
+
+  private async poll(sid: string, member: HttpMember): Promise<Response> {
+    const turn = ++member.turn;
+    member.wake?.();
+    if (!member.pending.length && !member.queue.length && !member.closing) {
       await new Promise<void>((resolve) => {
         const done = () => {
           clearTimeout(timer);
@@ -153,15 +247,11 @@ export class Room extends DurableObject<Env> {
     }
     if (member.turn !== turn) return json({ m: [] });
     member.seen = Date.now();
-    const m = member.queue;
-    if (!m.length) {
-      if (member.closing) this.http.delete(sid);
-      return json(this.http.has(sid) ? { m: [] } : { err: 'gone' });
-    }
-    member.queue = [];
-    member.size = 0;
-    member.last = { n: ack + 1, m };
-    return json(member.last);
+    this.take(member);
+    const { pending } = member;
+    if (pending.length) return json({ n: member.serial, m: pending.flatMap((b) => b.m) });
+    if (member.closing) this.http.delete(sid);
+    return json(this.http.has(sid) ? { m: [] } : { err: 'gone' });
   }
 
   private async receive(member: HttpMember, request: Request, n: number): Promise<Response> {
@@ -191,6 +281,7 @@ export class Room extends DurableObject<Env> {
     const member = this.http.get(sid);
     if (!member) return;
     this.http.delete(sid);
+    member.turn++;                          // beendet eine offene Dauerverbindung
     member.wake?.();
     if (!member.closing) this.departed(member.role, member.id);
   }
@@ -306,11 +397,11 @@ export class Room extends DurableObject<Env> {
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const { pathname } = new URL(request.url);
-    const match = /^\/api\/room\/([A-Z0-9]{4})(?:\/h\/(join|send|poll|leave))?$/.exec(pathname);
+    const match = /^\/api\/room\/([A-Z0-9]{4})(?:\/h\/(join|send|poll|stream|leave))?$/.exec(pathname);
     if (!match) return notFound();
     const [, code, action] = match;
     if (action) {
-      if (request.method !== (action === 'poll' ? 'GET' : 'POST')) return notFound();
+      if (request.method !== (action === 'poll' || action === 'stream' ? 'GET' : 'POST')) return notFound();
     } else if (request.method !== 'GET' || request.headers.get('Upgrade')?.toLowerCase() !== 'websocket') return notFound();
     return env.ROOMS.get(env.ROOMS.idFromName(code)).fetch(request);
   },

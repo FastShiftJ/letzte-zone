@@ -113,7 +113,8 @@ npm run dev
 ```
 
 Kostenlose Cloudflare-Konten haben ein Tageskontingent an Anfragen. Über WebSocket reicht es weit. Der HTTP-Ersatzweg
-braucht je Person grob 20 Anfragen in der Sekunde und kann es in langen Runden aufbrauchen.
+braucht je Person etwa 10 Anfragen in der Sekunde, fast alle zum Senden, und kann es in langen Runden aufbrauchen.
+In Netzen, die auch Dauerverbindungen zurückhalten, sind es etwa 20.
 
 ## Projektstruktur
 
@@ -129,7 +130,7 @@ letzte-zone/
 │   ├── core/                  Mathematik und Zufall, Ereignisse, Einstellungen, Eingabe
 │   ├── net/                   Mehrspieler
 │   │   ├── session.js         Schnittstelle zwischen Anwendung und Simulation
-│   │   ├── relaySocket.js     WebSocket mit automatischem Wechsel auf HTTP-Long-Polling
+│   │   ├── relaySocket.js     WebSocket mit automatischem Wechsel auf HTTP (Dauerverbindung, sonst Abfragen)
 │   │   ├── room.js            Raumcode, Verbindungsaufbau, Zerlegen großer Nachrichten, Fehlertexte
 │   │   ├── party.js           Teilnehmer, Vorgaben, Start, Beitritt und Weggang
 │   │   ├── hostSession.js  remoteSession.js   Partie beim Gastgeber und beim Mitspieler
@@ -166,8 +167,10 @@ und Motoren mit einem Ortungsfehler, der mit der Entfernung wächst.
 Die eigene Figur läuft, schießt und fährt sofort auf dem eigenen Rechner; Beute, Schaden, Zone, Bots und Fahrzeugplätze
 bestimmt der Gastgeber. Beim Beitritt kommt der ganze Zustand (Startwert, Beute, Kisten, Scheiben, Figuren), danach etwa
 zehn Lagemeldungen je Sekunde und einzelne Ereignisse. Fremde Figuren werden leicht verzögert und dadurch flüssig gezeigt.
-Kommt in 4,5 Sekunden keine WebSocket-Antwort, wechselt die Verbindung auf gewöhnliche HTTP-Anfragen. Beides lässt sich in
-einem Raum mischen.
+Kommt in 4,5 Sekunden keine WebSocket-Antwort, wechselt die Verbindung auf gewöhnliches HTTP: Empfangen wird
+über eine offene Dauerverbindung (`/h/stream`, Server-Sent Events), gesendet in Bündeln. Bleibt die Dauerverbindung stumm oder
+reißt sie immer wieder ab, fragt der Browser stattdessen nach (`/h/poll`). Sendungen sind nummeriert und werden bis zur
+Bestätigung aufbewahrt, deshalb geht beim Wechsel nichts verloren. Alle Wege lassen sich in einem Raum mischen.
 
 **Kollision:** Figuren (Zylinder als Kapselnäherung) gegen Quader, Keile für Treppen und Dächer, Zylinder und Höhenfeld, beschleunigt durch
 ein Raster. Schüsse, Sichtlinien und Schallschutz nutzen dasselbe Raster.
