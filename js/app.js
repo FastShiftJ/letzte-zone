@@ -196,7 +196,11 @@ export class App {
   _fullscreen() {
     const root = document.documentElement;
     if (!this.input.touch || document.fullscreenElement || !root.requestFullscreen || !screen.orientation?.lock) return;
-    root.requestFullscreen({ navigationUI: 'hide' }).then(() => screen.orientation.lock('landscape')).catch(() => {});
+    // Eingebettete Browser lehnen Vollbild teils ab oder liefern kein Promise; das darf den Start nicht verhindern
+    (async () => {
+      await root.requestFullscreen({ navigationUI: 'hide' });
+      await screen.orientation.lock('landscape');
+    })().catch(() => {});
   }
 
   _emote(index) {

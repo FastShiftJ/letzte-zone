@@ -32,7 +32,7 @@ class Settings extends Emitter {
     super();
     this.values = structuredClone(DEFAULTS);
     // Handys und Tablets beginnen auf der sparsamsten Stufe
-    if (globalThis.matchMedia?.('(hover: none) and (pointer: coarse)').matches) this.values.quality = 'low';
+    if (touchFirst()) this.values.quality = 'low';
     try {
       const saved = JSON.parse(localStorage.getItem(KEY) || 'null');
       if (saved) Object.assign(this.values, saved, { keys: { ...DEFAULT_KEYS, ...saved.keys } });
@@ -74,6 +74,17 @@ class Settings extends Emitter {
       // Ohne Speicher gelten die Einstellungen nur für diese Sitzung.
     }
   }
+}
+
+/**
+ * Ist der Finger die Hauptbedienung? Manche Handys melden fälschlich eine Maus, und iPads geben sich als Mac aus;
+ * deshalb zählt neben der Medienabfrage auch die Browserkennung.
+ */
+export function touchFirst() {
+  if (!globalThis.matchMedia || !globalThis.navigator) return false;
+  const { userAgent = '', maxTouchPoints = 0 } = navigator;
+  return matchMedia('(hover: none) and (pointer: coarse)').matches
+    || (maxTouchPoints > 0 && /Android|iPhone|iPad|iPod/.test(userAgent)) || (maxTouchPoints > 1 && /Macintosh/.test(userAgent));
 }
 
 export const settings = new Settings();

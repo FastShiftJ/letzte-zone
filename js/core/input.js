@@ -1,6 +1,6 @@
 // Eingabe: Tastatur, Maus und Pointer Lock, dazu die Werte der Touchsteuerung (ui/touch.js). Übersetzt Tastencodes anhand der Belegung in Aktionen.
 import { Emitter } from './emitter.js';
-import { learnKey, settings } from './settings.js';
+import { learnKey, settings, touchFirst } from './settings.js';
 
 export class Input extends Emitter {
   constructor(canvas) {
@@ -13,7 +13,7 @@ export class Input extends Emitter {
     this.aim = false;
     this.tapFire = false;                   // Klick, der zwischen zwei Bildern begann und endete
     this.stick = { x: 0, y: 0 };            // Bewegungsstick, -1 bis 1, y nach vorn
-    this.touch = matchMedia('(hover: none) and (pointer: coarse)').matches;
+    this.touch = touchFirst();
     this.locked = false;
     this.everLocked = false;
     this.promised = false;
