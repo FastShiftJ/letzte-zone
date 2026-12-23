@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<title>Letzte Zone</title>
+<meta name="claude:search" content="Letzte Zone ist ein Battle-Royale-Shooter im Browser: Man springt aus einem Fluggerät über einer Insel ab, sammelt Waffen und Ausrüstung, fährt Fahrzeuge und kämpft in einer schrumpfenden Zone gegen KI-Gegner. Realistische 3D-Landschaft mit Städten, Wäldern und Fluss, dazu Lobby, Karte und Inventar. Auch: Ego-Shooter, Third-Person-Shooter, Überlebensspiel, Battle Royale Prototyp.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#16202a">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/barlow@5.2.8/500.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/barlow@5.2.8/700.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/barlow-condensed@5.2.8/600.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/barlow-condensed@5.2.8/700.css">
+<link rel="stylesheet" href="css/style.css">
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.187.0/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<!--
+  LETZTE ZONE – Battle-Royale-Prototyp mit Three.js und WebGL2
+
+  Starten:   node tools/server.mjs   (oder: python3 -m http.server 8080)
+             dann http://localhost:8080 öffnen. Ein Doppelklick auf diese Datei genügt nicht,
+             weil Browser ES-Module nur über einen Server laden.
+  Ziel:      Aus dem Bus abspringen, Ausrüstung finden, in der schrumpfenden Zone bleiben, als Letzter stehen.
+  Steuerung: WASD bewegen · Maus umsehen · Linksklick feuern · Rechtsklick zielen · R nachladen · E aufheben
+             Tab Inventar · Leertaste springen · Strg ducken · Umschalt sprinten · F Fahrzeug · 1–5 Plätze
+             M Karte · Q markieren · B Emote · V Kamera · Esc Pause. Alles in den Einstellungen änderbar.
+-->
+<canvas id="view" tabindex="-1" aria-label="Spielansicht"></canvas>
+<div id="hud" hidden></div>
+<div id="map" hidden></div>
+<div id="inventory" hidden></div>
+<main id="menu" hidden></main>
+<div id="loading">
+  <div>
+    <h1>Letzte Zone</h1>
+    <p id="load-text">Spiel wird geladen</p>
+    <div class="load"><i id="load-bar"></i></div>
+  </div>
+</div>
+<div id="error" role="alert" hidden><div><h2 id="error-title"></h2><p id="error-text"></p></div></div>
+<script>
+  // Läuft auch dann, wenn die Module nicht laden, und erklärt die beiden üblichen Ursachen
+  {
+    const zeige = (titel, text) => {
+      document.getElementById('loading').hidden = true;
+      document.getElementById('error').hidden = false;
+      document.getElementById('error-title').textContent = titel;
+      document.getElementById('error-text').textContent = text;
+    };
+    if (location.protocol === 'file:') {
+      zeige('Bitte über einen lokalen Server starten', 'Öffne im Projektordner ein Terminal, starte „node tools/server.mjs“ oder „python3 -m http.server 8080“ und rufe dann http://localhost:8080 auf.');
+    } else {
+      window.ladewache = setTimeout(() => zeige('Three.js konnte nicht geladen werden', 'Das Spiel lädt seine Grafikbibliothek von cdn.jsdelivr.net. Prüfe die Internetverbindung oder einen Inhaltsblocker und lade die Seite neu.'), 25000);
+    }
+  }
+</script>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>
