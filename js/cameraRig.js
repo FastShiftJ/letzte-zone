@@ -1,5 +1,5 @@
 // Kameraführung: Ich-Perspektive, Schulterkamera, Fahrzeug, Bus, Fall, Tod, Zuschauer und Menü.
-import { gunStats } from './sim/inventory.js';
+import { GUN_SLOTS, gunStats } from './sim/inventory.js';
 import { makeHit } from './sim/world/colliders.js';
 import { clamp, damp, DEG, lerp, lerpAngle } from './core/math.js';
 import { settings } from './core/settings.js';
@@ -154,7 +154,7 @@ export class CameraRig {
         cam.roll = Math.sin(this.bob) * 0.0025 * k;
         cam.firstPerson = true;
       } else {
-        const side = own || a.inv.active < 2 ? lerp(0.55, 0.62, ads) : 0.35;
+        const side = own || a.inv.active < GUN_SLOTS ? lerp(0.55, 0.62, ads) : 0.35;
         this._boom(x, y + a.eyeH + 0.12, z, yaw, pitch, side, lerp(own ? 2.9 : 3.4, 1.5, ads), dt);
       }
     }

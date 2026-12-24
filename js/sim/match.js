@@ -7,7 +7,7 @@ import { Actor, emptyCommand, resetActorIds } from './actor.js';
 import { Bot, STATE } from './ai/bot.js';
 import { Bus } from './bus.js';
 import { Combat, startUse } from './combat.js';
-import { isAmmo, itemInfo } from './inventory.js';
+import { isAmmo, itemInfo, SLOT } from './inventory.js';
 import { Loot } from './loot.js';
 import { stepAir, stepGround } from './movement.js';
 import { Vehicles } from './vehicles.js';
@@ -293,7 +293,7 @@ export class Match {
       return false;
     }
     if (res.dropped.length) this.loot.scatter(res.dropped, x, y, z, 0.4);
-    if (res.slot !== undefined && inv.active === 4) { inv.active = res.slot; a.switchT = 0.4; }
+    if (res.slot !== undefined && inv.active === SLOT.FISTS) { inv.active = res.slot; a.switchT = 0.4; }
     if (res.slot !== undefined && res.slot === inv.active) { a.reloadT = 0; a.shotIndex = 0; }
     this.events.emit('pickup', { actor: a, item });
     return true;

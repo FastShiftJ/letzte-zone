@@ -3,6 +3,7 @@
 import * as THREE from 'three';
 import { clamp, damp, lerp, smoothstep } from '../core/math.js';
 import { WEAPONS } from '../config.js';
+import { SLOT } from '../sim/inventory.js';
 import { buildForearm, buildHand } from './characterModel.js';
 import { itemGeometries } from './itemModels.js';
 import { MeshBuilder } from './meshBuilder.js';
@@ -150,7 +151,7 @@ export class ViewModel {
     const inv = a.inv;
     const gun = inv.activeGun();
     const using = a.use;
-    const throwing = inv.active === 2;
+    const throwing = inv.active === SLOT.THROW;
     const kind = gun ? gun.kind : throwing && (this.throwK <= 0.35) ? inv.throwKind : null;
     if (kind !== this.kind) this._swap(kind);
     const m = this.model;
@@ -357,17 +358,22 @@ export class ViewModel {
     const w = Math.sin(this.t * 8);
     const lift = drink ? smoothstep(0.2, 0.42, r) * (1 - smoothstep(0.82, 0.95, r)) : 0;
     const off = (1 - k) * -0.35;
-    const h = g.boundingBox.max.y;
+    const box = g.boundingBox, h = box.max.y, p = this.item.position;
     if (drink) {
-      this.item.position.set(lerp(0.1, 0.03, lift), lerp(-0.17, -0.1, lift) + off, lerp(-0.4, -0.2, lift));
-      this.item.rotation.set(lift * 1.75, 0.3, 0);
+      // Der Mund liegt unter dem Bildrand: Die Flasche kippt dorthin, ohne die Sicht zu verdecken
+      p.set(lerp(0.12, 0.05, lift), lerp(-0.2, -0.11, lift) - h * 0.5 + off, lerp(-0.46, -0.42, lift));
+      this.item.rotation.set(lift * 0.95, 0.3, 0);
+      // Griff wie an einer Waffe: Handgelenk hinter der Flasche, Finger um sie herum
+      q1.setFromEuler(this.item.rotation);
+      R.pos.lerp(t0.set(box.max.x * 0.55, h * 0.42 - 0.03, 0.075 + box.max.z * 0.6).applyQuaternion(q1).add(p), k);
+      R.rot.slerp(q0.copy(q1).multiply(GRIP_R), k);
     } else {
-      this.item.position.set(w * 0.012 - 0.02, -0.2 - h * 0.5 + off, -0.42);
+      p.set(w * 0.012 - 0.02, -0.2 - h * 0.5 + off, -0.42);
       this.item.rotation.set(0.5, 0.35 + w * 0.12, 0);
+      R.pos.lerp(t0.set(p.x + 0.075, p.y + h * 0.4 - 0.01 + w * 0.02, p.z + 0.075), k);
+      R.rot.slerp(q0.setFromEuler(E.set(1.35, 0.5, 0)), k);
     }
-    R.pos.lerp(t0.set(this.item.position.x + 0.075, this.item.position.y + h * 0.4 - 0.01 + (drink ? 0 : w * 0.02), this.item.position.z + 0.075), k);
-    R.rot.slerp(q0.setFromEuler(E.set(1.35 + lift * 0.9, 0.5, 0)), k);
-    Lh.pos.lerp(t0.set(drink ? -0.24 : this.item.position.x - 0.12, (drink ? -0.4 : this.item.position.y + h * 0.35) + off, -0.36), k);
+    Lh.pos.lerp(t0.set(drink ? -0.24 : p.x - 0.12, (drink ? -0.4 : p.y + h * 0.35) + off, -0.36), k);
     Lh.rot.slerp(q0.setFromEuler(E.set(1.3, -0.5, 0)), k);
   }
 

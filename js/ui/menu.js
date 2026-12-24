@@ -240,7 +240,7 @@ export class Menu {
     const rows = [
       [['forward', 'left', 'back', 'right'], 'Bewegen, im Fahrzeug lenken und Gas geben'], [['jump'], 'Springen, aus dem Bus abspringen, Fallschirm öffnen, Handbremse'],
       [['sprint'], 'Sprinten'], [['crouch', 'prone'], 'Ducken und hinlegen'], [['reload'], 'Nachladen'], [['interact'], 'Aufheben, Kisten öffnen, aufhelfen'],
-      [['vehicle'], 'Fahrzeug ein- und aussteigen'], [['seat'], 'Sitzplatz wechseln'], [['slot1', 'slot2', 'slot3', 'slot4', 'slot5'], 'Primär, Sekundär, Wurf, Heilung, Fäuste'],
+      [['vehicle'], 'Fahrzeug ein- und aussteigen'], [['seat'], 'Sitzplatz wechseln'], [['slot1', 'slot2', 'slot3'], 'Waffen'], [['slot4', 'slot5', 'slot6'], 'Wurf, Heilung, Fäuste'],
       [['inventory'], 'Inventar'], [['map'], 'Karte, Klick setzt eine Markierung'], [['ping'], 'Blickziel markieren'], [['emote'], 'Halten und mit der Maus ein Emote wählen'], [['view'], 'Ego- oder Schulterkamera'], [['drop'], 'Gehaltene Waffe ablegen'],
     ];
     return el('div', { class: 'sheet-body two' },

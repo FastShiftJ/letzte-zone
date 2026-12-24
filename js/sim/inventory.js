@@ -1,8 +1,11 @@
-// Inventar: zwei Waffenplätze, Wurf- und Heilauswahl, Rucksackfächer und Ausrüstung.
+// Inventar: drei Waffenplätze, Wurf- und Heilauswahl, Rucksackfächer und Ausrüstung.
 import { AMMO, BASE_SLOTS, ITEMS, WEAPONS } from '../config.js';
 
-/** Aktive Auswahl: 0 Primär, 1 Sekundär, 2 Wurf, 3 Heilung, 4 Fäuste. */
-export const SLOT = { PRIMARY: 0, SECONDARY: 1, THROW: 2, HEAL: 3, FISTS: 4 };
+/** Zahl der Waffenplätze; sie belegen die ersten Plätze der Auswahl. */
+export const GUN_SLOTS = 3;
+/** Aktive Auswahl: 0 bis 2 Waffen, dann Wurf, Heilung und Fäuste. */
+export const SLOT = { THROW: GUN_SLOTS, HEAL: GUN_SLOTS + 1, FISTS: GUN_SLOTS + 2 };
+const noGuns = () => Array(GUN_SLOTS).fill(null);
 
 export const isGun = (item) => !!item && !!WEAPONS[item.kind] && item.kind !== 'fists';
 export const isAmmo = (kind) => !!AMMO[kind];
@@ -29,7 +32,7 @@ export function gunStats(item) {
 
 export class Inventory {
   constructor() {
-    this.weapons = [null, null];
+    this.weapons = noGuns();
     this.slots = [];
     this.vest = null;
     this.helmet = null;
@@ -90,7 +93,13 @@ export class Inventory {
   }
 
   activeGun() {
-    return this.active < 2 ? this.weapons[this.active] : null;
+    return this.active < GUN_SLOTS ? this.weapons[this.active] : null;
+  }
+
+  /** Erste vorhandene Waffe, sonst die Fäuste. */
+  firstGun() {
+    const i = this.weapons.findIndex(Boolean);
+    return i < 0 ? SLOT.FISTS : i;
   }
 
   ownedOf(type) {
@@ -108,7 +117,7 @@ export class Inventory {
     const dropped = [];
     if (info.type === 'weapon') {
       const free = this.weapons.indexOf(null);
-      const slot = free >= 0 ? free : this.active < 2 ? this.active : 0;
+      const slot = free >= 0 ? free : this.active < GUN_SLOTS ? this.active : 0;
       if (this.weapons[slot]) dropped.push(this.weapons[slot]);
       this.weapons[slot] = { ...item };
       return { taken: true, dropped, slot };
@@ -127,7 +136,7 @@ export class Inventory {
     return { taken: true, dropped };
   }
 
-  /** Verschiebt Gegenstände zwischen Bereichen: 'w0' | 'w1' | 's<index>'. */
+  /** Verschiebt Gegenstände zwischen Bereichen: 'w<Platz>' | 's<index>'. */
   move(from, to) {
     const parse = (ref) => (ref[0] === 'w' ? { area: 'w', i: +ref[1] } : { area: 's', i: +ref.slice(1) });
     const a = parse(from), b = parse(to);
@@ -174,7 +183,7 @@ export class Inventory {
     return true;
   }
 
-  /** Entfernt einen Gegenstand zum Ablegen. ref: 'w0','w1','s3','vest','helmet','backpack'. */
+  /** Entfernt einen Gegenstand zum Ablegen. ref: 'w0' bis 'w2','s3','vest','helmet','backpack'. */
   remove(ref, count = Infinity) {
     if (ref === 'vest' || ref === 'helmet') {
       const it = this[ref];
@@ -209,7 +218,7 @@ export class Inventory {
   drainAll() {
     const out = [...this.weapons.filter(Boolean), ...this.slots];
     for (const k of ['vest', 'helmet', 'backpack']) if (this[k]) out.push(this[k]);
-    this.weapons = [null, null];
+    this.weapons = noGuns();
     this.slots = [];
     this.vest = this.helmet = this.backpack = null;
     return out;

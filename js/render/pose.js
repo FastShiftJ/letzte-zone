@@ -2,6 +2,7 @@
 // eine Zwei-Knochen-IK leitet daraus Gelenke und Knochenrotationen ab. Zustandswechsel werden überblendet.
 import * as THREE from 'three';
 import { clamp, damp, lerp, smoothstep } from '../core/math.js';
+import { SLOT } from '../sim/inventory.js';
 import { BONE as B, LEN } from './characterModel.js';
 
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
@@ -178,7 +179,7 @@ export class Animator {
     }
     // Wurf: ausholen und schleudern
     const inv = a.inv;
-    if (inv.active === 2 && a.alive) {
+    if (inv.active === SLOT.THROW && a.alive) {
       const c = a.throwT > 0 ? 1 : 0;
       this.arm = damp(this.arm || 0, c, 16, 1 / 60);
       const rel = a.throwT > 0 ? 1 - a.throwT / 0.22 : 0;

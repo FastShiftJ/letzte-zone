@@ -7,6 +7,7 @@ import { MeshBuilder } from './meshBuilder.js';
 import { Animator } from './pose.js';
 import { weaponModels } from './weaponModels.js';
 import { LAYER as L } from '../config.js';
+import { SLOT } from '../sim/inventory.js';
 
 const INVERSES = BIND.map(([x, y, z]) => new THREE.Matrix4().makeTranslation(-x, -y, -z));
 const GEAR_COLORS = { vest: [0x6d7560, 0x4b5a4a, 0x3c4149], helmet: [0x7a8069, 0x55604d, 0x3a3f46], pack: [0x7a6a4c, 0x4e6172, 0x4b4f45] };
@@ -186,7 +187,7 @@ export class Characters {
       const every = d < 45 ? 1 : d < 130 ? 2 : 4;
       const gunItem = a.alive ? a.inv.activeGun() : null;
       const active = a.inv.active;
-      const thrown = a.alive && !a.downed && active === 2 ? a.inv.throwKind : null;
+      const thrown = a.alive && !a.downed && active === SLOT.THROW ? a.inv.throwKind : null;
       const model = gunItem ? this.guns[gunItem.kind] : null;
       const hold = a.mode === 'fall' || a.mode === 'chute' || a.swimming || a.emote || a.downed || a.reviving || (veh && a.seat === 0) ? null : model;
       if ((this.frame + a.id) % every === 0 || !v.anim.state) {

@@ -2,6 +2,7 @@
 import { TICK } from '../js/config.js';
 import { HostSession } from '../js/net/hostSession.js';
 import { RemoteSession } from '../js/net/remoteSession.js';
+import { SLOT } from '../js/sim/inventory.js';
 import { World } from '../js/sim/world/world.js';
 
 let bad = 0;
@@ -116,7 +117,7 @@ check(ben.hp > 90 && B.player.hp > 90, `Heilen: ${B.player.hp} Leben`);
 
 console.log('Granaten');
 const hp2 = ziel2.hp;
-aim(B, on(B, ziel2), { slot: 2 }); run(0.5); aim(B, on(B, ziel2), { fire: true, pitch: -0.2 }); run(0.1); aim(B, on(B, ziel2)); run(4);
+aim(B, on(B, ziel2), { slot: SLOT.THROW }); run(0.5); aim(B, on(B, ziel2), { fire: true, pitch: -0.2 }); run(0.1); aim(B, on(B, ziel2)); run(4);
 check([0, 1, 2].every((i) => saw(i, 'explosion', (x) => x.kind === 'frag')) && log.every((l) => l.filter(([k]) => k === 'explosion').length === 1), 'Explosion genau einmal bei allen');
 console.log('         Schaden am Ziel', Math.round(hp2 - ziel2.hp));
 B.act({ type: 'select', kind: 'smoke' }); aim(B, on(B, ziel2), { fire: true, pitch: -0.2 }); run(0.1); aim(B, on(B, ziel2)); run(2.6);

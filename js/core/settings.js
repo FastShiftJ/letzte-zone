@@ -7,7 +7,7 @@ export const DEFAULT_KEYS = {
   forward: 'KeyW', back: 'KeyS', left: 'KeyA', right: 'KeyD',
   jump: 'Space', crouch: 'ControlLeft', prone: 'KeyZ', sprint: 'ShiftLeft',
   reload: 'KeyR', interact: 'KeyE', vehicle: 'KeyF', inventory: 'Tab', map: 'KeyM',
-  slot1: 'Digit1', slot2: 'Digit2', slot3: 'Digit3', slot4: 'Digit4', slot5: 'Digit5',
+  slot1: 'Digit1', slot2: 'Digit2', slot3: 'Digit3', slot4: 'Digit4', slot5: 'Digit5', slot6: 'Digit6',
   emote: 'KeyB', ping: 'KeyQ', view: 'KeyV', seat: 'KeyC', drop: 'KeyG',
 };
 
@@ -15,7 +15,7 @@ export const KEY_LABELS = {
   forward: 'Vorwärts', back: 'Rückwärts', left: 'Links', right: 'Rechts',
   jump: 'Springen / Absprung / Fallschirm', crouch: 'Ducken', prone: 'Hinlegen', sprint: 'Sprinten',
   reload: 'Nachladen', interact: 'Aufheben / Interaktion', vehicle: 'Fahrzeug ein-/aussteigen', inventory: 'Inventar', map: 'Karte',
-  slot1: 'Primärwaffe', slot2: 'Sekundärwaffe', slot3: 'Wurfgegenstand', slot4: 'Heilgegenstand', slot5: 'Fäuste',
+  slot1: 'Waffe 1', slot2: 'Waffe 2', slot3: 'Waffe 3', slot4: 'Wurfgegenstand', slot5: 'Heilgegenstand', slot6: 'Fäuste',
   emote: 'Emote-Auswahl', ping: 'Markieren (Ping)', view: 'Ego-/Schulterkamera', seat: 'Sitzplatz wechseln', drop: 'Waffe ablegen',
 };
 
@@ -27,6 +27,21 @@ const DEFAULTS = {
   keys: { ...DEFAULT_KEYS },
 };
 
+/** Vor dem dritten Waffenplatz lagen Wurf, Heilung und Fäuste auf slot3 bis slot5: eigene Belegungen rücken mit. */
+function widen(keys) {
+  if (!keys || keys.slot6) return keys;
+  const { slot3, slot4, slot5, ...out } = keys;
+  const used = new Set(Object.values(out));
+  [slot3, slot4, slot5].forEach((code, i) => { if (code && !/^Digit[345]$/.test(code)) { out[`slot${i + 4}`] = code; used.add(code); } });
+  // Neue Plätze nehmen ihre Zifferntaste, sonst die erste freie
+  for (let n = 3; n <= 6; n++) {
+    if (out[`slot${n}`]) continue;
+    out[`slot${n}`] = [n, 7, 8, 9, 0, 3, 4, 5, 6].map((d) => `Digit${d}`).find((c) => !used.has(c));
+    used.add(out[`slot${n}`]);
+  }
+  return out;
+}
+
 class Settings extends Emitter {
   constructor() {
     super();
@@ -35,7 +50,7 @@ class Settings extends Emitter {
     if (touchFirst()) this.values.quality = 'low';
     try {
       const saved = JSON.parse(localStorage.getItem(KEY) || 'null');
-      if (saved) Object.assign(this.values, saved, { keys: { ...DEFAULT_KEYS, ...saved.keys } });
+      if (saved) Object.assign(this.values, saved, { keys: { ...DEFAULT_KEYS, ...widen(saved.keys) } });
     } catch {
       // Privater Modus oder gesperrter Speicher: Standardwerte genügen.
     }

@@ -3,7 +3,7 @@ import { AIR, EMOTES, PLAYER, RARITY, WEAPONS } from '../config.js';
 import { clamp, DEG } from '../core/math.js';
 import { keyName, settings } from '../core/settings.js';
 import { currentSpread } from '../sim/combat.js';
-import { gunStats, itemInfo, itemRarity } from '../sim/inventory.js';
+import { GUN_SLOTS, gunStats, itemInfo, itemRarity, SLOT } from '../sim/inventory.js';
 import { clock, el, setStyle, setText, toggle } from './dom.js';
 import { Minimap, TEAM_COLORS } from './minimap.js';
 
@@ -59,8 +59,9 @@ export class Hud {
     this.healthFill = root.querySelector('.health i');
     this.zoneIcon = root.querySelector('.zone-line i');
     this.vehicleFill = root.querySelector('.vehicle .bar i');
-    this.slots = [0, 1, 2, 3, 4].map((i) => {
+    this.slots = Array.from({ length: SLOT.FISTS + 1 }, () => {
       const s = { key: el('kbd'), img: el('img', { alt: '' }), count: el('span') };
+      s.img.hidden = true;
       s.root = el('div', { class: 'slot' }, s.img, s.key, s.count);
       this.n.slots.append(s.root);
       return s;
@@ -124,6 +125,12 @@ export class Hud {
       else this.banner(`Zone ${e.phase + 1}`, `Nächste Verkleinerung in ${clock(e.time)}`);
     });
     ev.on('full', (e) => { if (e.actor === this.player) this.notice('Rucksack voll'); });
+    ev.on('useDenied', (e) => {
+      if (e.actor !== this.player) return;
+      const it = itemInfo(e.kind);
+      this.notice(e.why === 'boost' ? `${it.name} wirkt noch` : e.why === 'shield' ? (it.shieldMax < PLAYER.maxShield ? `${it.name} wirkt nur bis ${it.shieldMax} Schild` : 'Schild ist schon voll')
+        : it.hpMax < 100 ? `${it.name} wirkt nur bis ${it.hpMax} Leben` : 'Leben ist schon voll');
+    });
     ev.on('armorBreak', (e) => { if (e.actor === this.player) this.notice(e.part === 'head' ? 'Helm zerstört' : 'Weste zerstört'); });
     ev.on('pickup', (e) => { if (e.actor === this.player) this.notice(`${itemInfo(e.item.kind).name}${e.item.count > 1 ? ` ×${e.item.count}` : ''}`, itemRarity(e.item)); });
   }
@@ -190,6 +197,10 @@ export class Hud {
         while (this.n.numbers.children.length > 8) this.n.numbers.firstChild.remove();
         setTimeout(() => s.remove(), 800);
       }
+    }
+    if (e.target === this.player && this.using && e.info.kind !== 'zone') {
+      this.notice(`Getroffen: ${itemInfo(this.using).name} unterbrochen`);
+      this.using = null;
     }
     if (e.target === this.player && (e.source || e.info.dx !== undefined) && e.info.kind !== 'zone') {
       const a = this.arcs.reduce((o, q) => (q.t > o.t ? q : o));
@@ -290,6 +301,7 @@ export class Hud {
     }
 
     this._prompt(s, a, own);
+    this.using = own && a.use ? a.use.kind : null;
     const help = a.reviving || a.helper?.reviving;
     const busy = help || a.use || (a.reloadT > 0 && gun ? { reload: true } : null);
     n.use.hidden = !busy;
@@ -327,8 +339,8 @@ export class Hud {
     const { inv } = a;
     const { n } = this;
     const keys = settings.get('keys');
-    const items = [inv.weapons[0], inv.weapons[1], null, null, null];
-    for (const [i, type, sel] of [[2, 'throw', inv.throwKind], [3, 'heal', inv.healKind]]) {
+    const items = [...inv.weapons];
+    for (const [i, type, sel] of [[SLOT.THROW, 'throw', inv.throwKind], [SLOT.HEAL, 'heal', inv.healKind]]) {
       const owned = inv.ownedOf(type);
       const kind = owned.includes(sel) ? sel : owned[0];
       if (kind) items[i] = { kind, count: inv.count(kind) };
@@ -337,15 +349,15 @@ export class Hud {
       const it = items[i];
       setText(s.key, keyName(keys[`slot${i + 1}`]));
       toggle(s.root, 'on', inv.active === i);
-      toggle(s.root, 'empty', !it && i < 4);
-      toggle(s.root, 'wide', i < 2);
+      toggle(s.root, 'empty', !it && i !== SLOT.FISTS);
+      toggle(s.root, 'wide', i < GUN_SLOTS);
       if (s.src !== it?.kind) {
         s.src = it?.kind;
         s.img.hidden = !it;
         if (it) s.img.src = this.icons[it.kind];
       }
       setStyle(s.root, '--r', it ? RARITY[itemRarity(it)].color : 'transparent');
-      setText(s.count, i < 2 ? (it ? it.mag : '') : i === 4 ? 'Faust' : it ? it.count : '');
+      setText(s.count, i < GUN_SLOTS ? (it ? it.mag : '') : i === SLOT.FISTS ? 'Faust' : it ? it.count : '');
     });
     const gun = inv.activeGun();
     toggle(n.mag.parentNode, 'none', !gun);

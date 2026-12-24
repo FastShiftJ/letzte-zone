@@ -3,7 +3,7 @@
 import { ITEMS, PENETRATION_COST, PLAYER } from '../config.js';
 import { clamp, DEG } from '../core/math.js';
 import { hitActor } from './actor.js';
-import { gunStats, SLOT } from './inventory.js';
+import { GUN_SLOTS, gunStats, SLOT } from './inventory.js';
 import { makeHit } from './world/colliders.js';
 
 const HIT = makeHit();
@@ -20,14 +20,16 @@ export function selectSlot(match, a, slot) {
     if (!owned.length) return;
     const i = owned.indexOf(inv[key]);
     if (inv.active === slot || i < 0) inv[key] = owned[(i + 1) % owned.length];
-  } else if (slot < 2 && !inv.weapons[slot]) return;
+    if (slot === SLOT.HEAL && inv.active !== slot) chooseHeal(a);
+  } else if (slot < GUN_SLOTS && !inv.weapons[slot]) return;
   if (inv.active === slot && slot !== SLOT.THROW && slot !== SLOT.HEAL) return;
   inv.active = slot;
   a.reloadT = 0;
   a.use = null;
   a.shotIndex = 0;
   a.throwT = 0;
-  a.switchT = slot < 2 ? gunStats(inv.weapons[slot]).switchTime : 0.3;
+  a.useSoon = false;
+  a.switchT = slot < GUN_SLOTS ? gunStats(inv.weapons[slot]).switchTime : 0.3;
   match.events.emit('switch', { actor: a, slot });
 }
 
@@ -43,13 +45,34 @@ export function startReload(match, a) {
   return true;
 }
 
+/** Warum ein Heilgegenstand gerade nichts bringt: 'hp', 'shield' oder 'boost'; null, wenn er wirkt. */
+export function healBlock(a, kind) {
+  const it = ITEMS[kind];
+  if (it.hp && a.hp >= it.hpMax) return 'hp';
+  if (it.shield && a.shield >= it.shieldMax) return 'shield';
+  if (it.boost && a.boost > it.boost * 0.8) return 'boost';
+  return null;
+}
+
+/** Hält die Heilauswahl auf etwas, das vorhanden ist und möglichst auch wirkt. */
+function chooseHeal(a) {
+  const { inv } = a;
+  const owned = inv.ownedOf('heal');
+  if (!owned.length || (owned.includes(inv.healKind) && !healBlock(a, inv.healKind))) return;
+  const useful = owned.find((k) => !healBlock(a, k));
+  if (useful) inv.healKind = useful;
+  else if (!owned.includes(inv.healKind)) inv.healKind = owned[0];
+}
+
 /** Beginnt die Anwendung eines Heilgegenstands, wenn sie sinnvoll ist. */
 export function startUse(match, a, kind) {
   const it = ITEMS[kind];
   if (!it || it.type !== 'heal' || a.use || a.inv.count(kind) === 0 || a.mode !== 'ground' && a.mode !== 'vehicle') return false;
-  if (it.hp && a.hp >= it.hpMax) return false;
-  if (it.shield && a.shield >= it.shieldMax) return false;
-  if (it.boost && a.boost > it.boost * 0.8) return false;
+  const why = healBlock(a, kind);
+  if (why) {
+    match.events.emit('useDenied', { actor: a, kind, why });
+    return false;
+  }
   a.reloadT = 0;
   a.use = { kind, t: 0, total: it.time };
   match.events.emit('useStart', { actor: a, kind });
@@ -63,6 +86,7 @@ function stepUse(match, a, dt) {
   a.use = null;
   if (a.inv.take(u.kind, 1) === 0) return;
   match.heal(a, u.kind);
+  if (u.kind === a.inv.healKind) chooseHeal(a);
   match.events.emit('useEnd', { actor: a, kind: u.kind });
 }
 
@@ -102,9 +126,15 @@ export class Combat {
     if (a.sinceShot > 0.32) a.shotIndex = 0;
 
     if (cmd.slot >= 0) selectSlot(match, a, cmd.slot);
-    if (inv.active < 2 && !inv.weapons[inv.active]) inv.active = inv.weapons[0] ? 0 : inv.weapons[1] ? 1 : SLOT.FISTS;
-    if (inv.active === SLOT.THROW && !inv.ownedOf('throw').length) inv.active = inv.weapons[0] ? 0 : inv.weapons[1] ? 1 : SLOT.FISTS;
-    if (inv.active === SLOT.HEAL && !a.use && !inv.ownedOf('heal').length) inv.active = inv.weapons[0] ? 0 : inv.weapons[1] ? 1 : SLOT.FISTS;
+    if (inv.active < GUN_SLOTS && !inv.weapons[inv.active]) inv.active = inv.firstGun();
+    // Ist die gewählte Art verbraucht, rückt die nächste nach; ohne Vorrat kommt wieder die Waffe in die Hand
+    if (inv.active === SLOT.THROW && !inv.count(inv.throwKind)) {
+      const [next] = inv.ownedOf('throw');
+      if (next) inv.throwKind = next; else inv.active = inv.firstGun();
+    }
+    if (inv.active === SLOT.HEAL && !a.use && !inv.count(inv.healKind)) {
+      if (inv.ownedOf('heal').length) chooseHeal(a); else inv.active = inv.firstGun();
+    }
 
     const gun = inv.activeGun();
     const s = gunStats(gun);
@@ -136,10 +166,15 @@ export class Combat {
       else return;
     }
     if (cmd.reload) startReload(match, a);
+    // Wer direkt nach dem Wechsel drückt, soll nicht noch einmal drücken müssen
+    if (pressed && inv.active === SLOT.HEAL) a.useSoon = true;
     if (a.switchT > 0 || driver) return;
 
     if (inv.active === SLOT.HEAL) {
-      if (pressed) startUse(match, a, inv.healKind);
+      if (!a.useSoon) return;
+      a.useSoon = false;
+      // Wirkt das Gewählte nicht, liegt danach etwas Passendes bereit
+      if (!startUse(match, a, inv.healKind)) chooseHeal(a);
       return;
     }
     if (inv.active === SLOT.THROW) {

@@ -40,7 +40,8 @@ Aus dem Bus abspringen, Ausrüstung finden, in der schrumpfenden Zone bleiben un
 | Strg / Y | Ducken / hinlegen (Y auf deutscher, Z auf englischer Tastatur) |
 | Umschalt | Sprinten |
 | F / C | Fahrzeug ein- und aussteigen / Sitzplatz wechseln |
-| 1 bis 5 | Primär, Sekundär, Wurf, Heilung, Fäuste |
+| 1 bis 3 | Waffen |
+| 4 / 5 / 6 | Wurf / Heilung / Fäuste; erneut drücken blättert durch die Arten |
 | M / Q | Karte / Blickziel markieren |
 | B | Emote-Auswahl (halten) |
 | V / G | Ego- oder Schulterkamera / Waffe ablegen |
@@ -207,6 +208,12 @@ node tests/actions.mjs
 ```
 
 Prüft jede Aktion in beide Richtungen: Aufheben, Treffer, Granaten, Kisten, Glas, Fahrzeuge, Aufhelfen, Weggang.
+
+```bash
+node tests/rules.mjs
+```
+
+Prüft Heilen und Schild, die drei Waffenplätze und dass Bots in der Nähe eines Menschen auch einander bekämpfen.
 
 ## Bekannte Einschränkungen
 

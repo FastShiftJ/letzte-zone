@@ -5,7 +5,7 @@ import { keyName, settings } from '../core/settings.js';
 import { gunStats, isGun, itemInfo, itemRarity } from '../sim/inventory.js';
 import { closeButton, el } from './dom.js';
 
-const EMPTY = { vest: 'Weste', helmet: 'Helm', backpack: 'Rucksack', w0: 'Primär', w1: 'Sekundär' };
+const EMPTY = { vest: 'Weste', helmet: 'Helm', backpack: 'Rucksack', w0: 'Waffe 1', w1: 'Waffe 2', w2: 'Waffe 3' };
 
 export class InventoryPanel {
   constructor(root, icons, act, onClose) {
@@ -82,8 +82,8 @@ export class InventoryPanel {
           return c;
         }) : el('p', { text: 'Hier liegt nichts. Hierher ziehen, um etwas abzulegen.' }))),
       el('section', { class: 'mine' }, el('h2', { text: 'Waffen' }),
-        el('div', { class: 'guns' }, ['w0', 'w1'].map((r, i) => {
-          const w = inv.weapons[i];
+        el('div', { class: 'guns' }, inv.weapons.map((w, i) => {
+          const r = `w${i}`;
           return el('div', { class: 'gun' }, this._cell(r, w), el('p', {}, el('b', { text: w ? WEAPONS[w.kind].name : 'Leer' }), w && el('span', { text: `${RARITY[w.rarity || 0].name} · ${AMMO[WEAPONS[w.kind].ammo].name}: ${inv.count(WEAPONS[w.kind].ammo)}` })));
         })),
         el('h2', { text: 'Ausrüstung' }),
@@ -129,9 +129,9 @@ export class InventoryPanel {
     const { ref, kind } = c.dataset;
     const { inv } = this.player;
     if (ref[0] === 'g') this.act({ type: 'pickup', id: +ref.slice(1) });
-    else if (ref === 'w0' || ref === 'w1') this.act({ type: 'move', from: 'w0', to: 'w1' });
+    else if (ref[0] === 'w') this.act({ type: 'move', from: ref, to: ref === 'w0' ? 'w1' : 'w0' });     // nach vorn holen
     else if (ref[0] === 's') {
-      if (WEAPONS[kind]) this.act({ type: 'move', from: ref, to: inv.weapons[0] && !inv.weapons[1] ? 'w1' : 'w0' });
+      if (WEAPONS[kind]) this.act({ type: 'move', from: ref, to: `w${Math.max(0, inv.weapons.indexOf(null))}` });
       else if (ITEMS[kind]?.type === 'heal') this.act({ type: 'use', kind });
       else if (ITEMS[kind]?.type === 'throw') this.act({ type: 'select', kind });
     }

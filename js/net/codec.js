@@ -1,8 +1,9 @@
 // Übertragungsformat: Lage von Figuren und Fahrzeugen als Zahlenlisten, Ereignisse mit Verweisen statt Objekten.
 import { AMMO, ITEMS, WEAPONS } from '../config.js';
+import { GUN_SLOTS, SLOT } from '../sim/inventory.js';
 
 /** Muss bei Gastgeber und Mitspielern gleich sein. Bei jeder Änderung am Protokoll erhöhen. */
-export const PROTOCOL = 1;
+export const PROTOCOL = 2;
 
 const MODES = ['bus', 'fall', 'chute', 'ground', 'vehicle', 'dead'];
 const BIT = { grounded: 32, swimming: 64, sprinting: 128, ads: 256, use: 512 };
@@ -50,8 +51,9 @@ export function packLook({ inv }) {
 }
 
 export function applyLook({ inv }, [active, gun, rarity, vest, helmet, pack, throwKind, healKind]) {
-  inv.active = active < 2 ? 0 : active;
-  inv.weapons = [gun ? { kind: gun, count: 1, rarity, mag: WEAPONS[gun].mag } : null, null];
+  inv.active = active < GUN_SLOTS ? 0 : active;
+  inv.weapons.fill(null);
+  if (gun) inv.weapons[0] = { kind: gun, count: 1, rarity, mag: WEAPONS[gun].mag };
   const worn = (cur, kind) => (!kind ? null : cur?.kind === kind ? cur : { kind, count: 1, durability: ITEMS[kind].durability });
   inv.vest = worn(inv.vest, vest);
   inv.helmet = worn(inv.helmet, helmet);
@@ -78,7 +80,7 @@ export function cleanItem(it) {
 }
 
 export function applyInventory(inv, p) {
-  inv.weapons = [cleanItem(p.w?.[0]), cleanItem(p.w?.[1])];
+  inv.weapons = inv.weapons.map((_, i) => cleanItem(p.w?.[i]));
   inv.slots = (p.s || []).slice(0, 40).map(cleanItem).filter(Boolean);
   for (const [key, field] of [['vest', 'v'], ['helmet', 'h'], ['backpack', 'b']]) {
     const next = cleanItem(p[field]), cur = inv[key];
@@ -86,7 +88,7 @@ export function applyInventory(inv, p) {
     if (next && cur && next.uid === cur.uid && Number.isFinite(cur.durability)) next.durability = Math.min(next.durability, cur.durability);
     inv[key] = next;
   }
-  inv.active = Math.max(0, Math.min(4, p.a | 0));
+  inv.active = Math.max(0, Math.min(SLOT.FISTS, p.a | 0));
   inv.throwKind = ITEMS[p.t]?.type === 'throw' ? p.t : 'frag';
   inv.healKind = ITEMS[p.k]?.type === 'heal' ? p.k : 'bandage';
 }

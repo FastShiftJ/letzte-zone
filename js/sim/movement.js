@@ -1,6 +1,7 @@
 // Bewegung aller Akteure: freier Fall, Fallschirm, Laufen, Springen, Schwimmen, Fallschaden.
 import { AIR, PLAYER } from '../config.js';
 import { clamp, damp } from '../core/math.js';
+import { GUN_SLOTS } from './inventory.js';
 
 const G = { y: 0, collider: null };
 
@@ -100,7 +101,7 @@ export function stepGround(match, a, cmd, dt) {
   const gun = match.currentGun(a);
   const S = PLAYER.speed;
   let max = a.stance === 2 ? S.prone : a.stance === 1 ? S.crouch : S.walk;
-  a.sprinting = cmd.sprint && cmd.fwd > 0.3 && a.stance === 0 && !a.use && a.ads < 0.3 && !a.swimming && !(cmd.fire && a.inv.active < 2);
+  a.sprinting = cmd.sprint && cmd.fwd > 0.3 && a.stance === 0 && !a.use && a.ads < 0.3 && !a.swimming && !(cmd.fire && a.inv.active < GUN_SLOTS);
   if (a.sprinting) max = S.sprint;
   if (a.swimming) max = S.swim;
   if (a.downed) max = PLAYER.downed.speed;

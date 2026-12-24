@@ -2,6 +2,7 @@
 // Eingaben wie Tastatur und Maus und schreibt sie in das Input-Objekt; das Spiel selbst kennt keinen Unterschied.
 import { settings } from '../core/settings.js';
 import { clamp } from '../core/math.js';
+import { SLOT } from '../sim/inventory.js';
 import { el, setStyle, toggle } from './dom.js';
 
 const RADIUS = 54;                          // Stickweg in CSS-Pixeln bei Größe 100 %
@@ -191,7 +192,7 @@ export class TouchControls {
     toggle(b.aim, 'set', input.aim);
     toggle(b.crouch, 'set', s.stance === 1);
     toggle(b.prone, 'set', s.stance === 2);
-    this._icon('fire', gun ? 'fire' : a.inv.active === 2 ? 'throw' : a.inv.active === 3 ? 'heal' : 'fist');
+    this._icon('fire', gun ? 'fire' : a.inv.active === SLOT.THROW ? 'throw' : a.inv.active === SLOT.HEAL ? 'heal' : 'fist');
     this._icon('jump', driver ? 'brake' : 'jump');
     this._icon('vehicle', ride ? 'exit' : 'vehicle');
   }

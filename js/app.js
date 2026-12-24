@@ -12,6 +12,7 @@ import { LocalSession } from './net/session.js';
 import { renderIcons } from './render/icons.js';
 import { View } from './render/renderer.js';
 import { Actor } from './sim/actor.js';
+import { GUN_SLOTS } from './sim/inventory.js';
 import { Match } from './sim/match.js';
 import { World } from './sim/world/world.js';
 import { makeHit } from './sim/world/colliders.js';
@@ -463,9 +464,9 @@ export class App {
     input.on('wheel', (d) => {
       if (this.state !== 'spiel' || this.paused || this.spectating) return;
       const { inv } = this.player;
-      const ok = [!!inv.weapons[0], !!inv.weapons[1], inv.ownedOf('throw').length > 0, inv.ownedOf('heal').length > 0, true];
+      const ok = [...inv.weapons.map(Boolean), inv.ownedOf('throw').length > 0, inv.ownedOf('heal').length > 0, true];
       let i = inv.active;
-      do i = (i + d + 5) % 5; while (!ok[i]);
+      do i = (i + d + ok.length) % ok.length; while (!ok[i]);
       this.slot = i;
     });
     input.on('up', (a) => {
@@ -510,7 +511,7 @@ export class App {
     else if (a === 'view') {
       if (p.mode === 'vehicle') this.vehicleShoulder = !this.vehicleShoulder; else this.shoulder = !this.shoulder;
     } else if (a === 'ping') s.act({ type: 'ping' });
-    else if (a === 'emote') { if (p.mode === 'ground') this.hud.openWheel(!this.hud.wheel.open); } else if (a === 'drop' && p.inv.active < 2) s.act({ type: 'drop', ref: `w${p.inv.active}` });
+    else if (a === 'emote') { if (p.mode === 'ground') this.hud.openWheel(!this.hud.wheel.open); } else if (a === 'drop' && p.inv.active < GUN_SLOTS) s.act({ type: 'drop', ref: `w${p.inv.active}` });
   }
 
   _nearVehicle() {

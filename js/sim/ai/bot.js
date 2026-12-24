@@ -10,6 +10,7 @@ export const STATE = {
 };
 
 const SIGHT = 118;
+const FAIR = 150;                // so nah an einem Menschen gelten für alle Gegner dieselben Regeln
 const RUN = 5.2;                 // mittleres Lauftempo über längere Strecken
 const FOV = 64 * DEG;
 const gunValue = (g) => ({ pistol: 2, smg: 5, ar: 7, ak: 6.6, shotgun: 4.6, dmr: 6.2, sniper: 5.6 })[g.kind] + g.rarity * 1.1;
@@ -117,7 +118,7 @@ export class Bot {
   /** Geräusch in Hörweite: merkt sich eine ungefähre Position. */
   hear(x, y, z, kind, dist, source) {
     if (this.target && this.target.visible) return;
-    if (source?.isBot && this.match.time < 240 && this.rng.chance(0.75)) return;
+    if (source?.isBot && this.match.time < 240 && !this._humanNear() && this.rng.chance(0.75)) return;
     // Motoren melden sich in jedem Schritt: dieselbe Quelle nur nachführen, nicht jedes Mal neu bewerten
     const same = this.sound;
     if (kind === 'engine' && same && same.kind === kind && same.source === source) {
@@ -139,8 +140,22 @@ export class Bot {
     this.lookT = 1.2;
   }
 
+  /** Ist ein Mensch in der Gegend? Dort gibt es keine Schonfrist, sonst wirken Bots wie Verbündete gegen ihn. */
+  _humanNear() {
+    const { a, match } = this;
+    return match.humans.some((h) => h !== a && h.alive && h.mode !== 'bus' && dist2(h.x, h.z, a.x, a.z) < FAIR);
+  }
+
+  /** Wie viele Bots aus anderen Teams haben diese Figur schon im Visier? */
+  _hunters(o) {
+    let n = 0;
+    for (const b of this.match.actors) if (b.brain && b.alive && b.team !== this.a.team && b.team !== o.team && b.brain.target?.visible && b.brain.target.actor === o) n++;
+    return n;
+  }
+
   _sense(dt) {
     const { a, match } = this;
+    const fair = this._humanNear();
     const eye = a.eyeY();
     let best = null, bestScore = Infinity;
     for (const o of match.actors) {
@@ -169,11 +184,13 @@ export class Bot {
       const lvl = Math.min(1.2, cur + dt * speed);
       this.aware.set(o.id, lvl);
       if (lvl < 1) continue;
-      const score = d * (known ? 0.7 : 1) * (a.lastHurtBy === o && match.time - a.lastHurtT < 4 ? 0.5 : 1) * (o.isBot ? 1 : 1.05) * (o.downed ? 4 : 1);
+      let score = d * (known ? 0.7 : 1) * (a.lastHurtBy === o && match.time - a.lastHurtT < 4 ? 0.5 : 1) * (o.downed ? 4 : 1);
       // In der Anfangsphase zählt Ausrüstung mehr als ein ferner Gegner
       if (d > 45 && match.time < 75 && a.lastHurtBy !== o) continue;
-      // Bots lassen einander zunächst in Ruhe, jeder unterschiedlich lange; Menschen gegenüber gilt das nicht
-      if (o.isBot && d > (match.time < this.truce ? 0 : 8 + (match.time - this.truce) * 0.3) && !(a.lastHurtBy === o && match.time - a.lastHurtT < 8)) continue;
+      // Unter sich lassen Bots einander zunächst in Ruhe, jeder unterschiedlich lange
+      if (o.isBot && !fair && d > (match.time < this.truce ? 0 : 8 + (match.time - this.truce) * 0.3) && !(a.lastHurtBy === o && match.time - a.lastHurtT < 8)) continue;
+      // Wer schon von anderen Teams gejagt wird, ist weniger verlockend: kein gemeinsames Losgehen auf einen
+      score *= 1 + 0.6 * this._hunters(o);
       if (score < bestScore) { bestScore = score; best = o; }
     }
     if (best) {
@@ -217,7 +234,7 @@ export class Bot {
 
   _usableGuns() {
     const { inv } = this.a;
-    return [0, 1].filter((i) => inv.weapons[i] && (inv.weapons[i].mag > 0 || inv.count(WEAPONS[inv.weapons[i].kind].ammo) > 0));
+    return [...inv.weapons.keys()].filter((i) => inv.weapons[i] && (inv.weapons[i].mag > 0 || inv.count(WEAPONS[inv.weapons[i].kind].ammo) > 0));
   }
 
   _decide() {
@@ -333,6 +350,7 @@ export class Bot {
       const own = inv.weapons.filter(Boolean);
       if (own.length < 2) return 14 + gunValue(item);
       if (own.some((g) => g.kind === item.kind && g.rarity >= item.rarity)) return 0;
+      if (own.length < inv.weapons.length) return 4 + gunValue(item);
       return Math.max(0, gunValue(item) - Math.min(...own.map(gunValue)) - 0.8) * 2.5;
     }
     if (isAmmo(item.kind)) {
@@ -716,7 +734,7 @@ export class Bot {
             const { weapons } = a.inv;
             const e = l.kind === 'loot' ? match.loot.items.get(l.id) : null;
             // Beim Tausch immer die schwächere Waffe hergeben
-            if (e && isGun(e.item) && weapons[0] && weapons[1]) a.inv.active = gunValue(weapons[0]) < gunValue(weapons[1]) ? 0 : 1;
+            if (e && isGun(e.item) && weapons.every(Boolean)) a.inv.active = weapons.reduce((low, w, i) => (gunValue(w) < gunValue(weapons[low]) ? i : low), 0);
             const ok = match.act(a, l.kind === 'loot' ? { type: 'pickup', id: l.id } : { type: 'open', id: l.id });
             if (!ok) this.blocked.set(l.kind + l.id, now + 40);
             this.lootGoal = null;
